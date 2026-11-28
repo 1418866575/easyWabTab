@@ -313,19 +313,38 @@ const scrollSide = ref<'edit' | 'preview' | null>(null)
 const scrollSyncLock = ref(false)
 
 interface ScrollAnchor {
-  /** 该标题距源文本内容顶部的像素偏移 */
+  /** 该锚点距源文本内容顶部的像素偏移 */
   srcTop: number
-  /** 同一标题距预览内容顶部的像素偏移 */
+  /** 同一锚点距预览内容顶部的像素偏移 */
   pvTop: number
+}
+
+/** 锚点类型：标题行、独占一行的图片行、紧跟图片之后的首个正文行 */
+type AnchorKind = 'heading' | 'image' | 'after-image'
+
+interface SourceAnchorLine {
+  line: number
+  kind: AnchorKind
 }
 
 const anchors = ref<ScrollAnchor[]>([])
 let mirrorEl: HTMLDivElement | null = null
 
-/** 抽出 Markdown 里的标题行号（跳过围栏代码块里的 `#`） */
-function sourceHeadingLines(md: string): number[] {
+/**
+ * 抽出 Markdown 里的锚点行号（跳过围栏代码块里的 `#` 与图片）。
+ *
+ * 图片必须参与锚点：源码里 `![alt](img:x)` 只占一行（约 20px），
+ * 预览里却渲染成几百像素高的整块图 —— 只按标题插值时，图片之后
+ * 的所有段落都会被这个高度差推开，左右彻底对不上。
+ *
+ * 图片还需要一个 `after-image` 锚点：图片行底 → 图后首段顶这一段在
+ * 源码里只有一两行（几十像素），在预览里是「图片下边距 + 段落间距」，
+ * 不给它单独一个锚点，图片撑开的高度差会整段漏到下一个标题锚点，
+ * 图片后第一段就会偏出半屏。
+ */
+function sourceAnchorLines(md: string): SourceAnchorLine[] {
   const lines = md.split('\n')
-  const out: number[] = []
+  const out: SourceAnchorLine[] = []
   let fence = ''
   for (let i = 0; i < lines.length; i += 1) {
     const raw = lines[i] ?? ''
@@ -338,7 +357,27 @@ function sourceHeadingLines(md: string): number[] {
     }
     if (fence) continue
     // 至多 3 个前导空格 + 1~6 个 # + 空白 + 非空标题
-    if (/^ {0,3}#{1,6}[ \t]+\S/.test(raw)) out.push(i)
+    if (/^ {0,3}#{1,6}[ \t]+\S/.test(raw)) {
+      out.push({ line: i, kind: 'heading' })
+      continue
+    }
+    // 独占一行的图片（前面至多 3 个空格、后面至多行尾空白）
+    if (/^ {0,3}!\[[^\]]*\]\([^)]*\)[ \t]*$/.test(raw)) {
+      out.push({ line: i, kind: 'image' })
+      // 图片之后的第一行非空正文（跳过空行与前导空格）
+      let j = i + 1
+      while (j < lines.length && !(lines[j] ?? '').trim()) j += 1
+      const next = lines[j] ?? ''
+      const nt = next.trimStart()
+      const isBlockFence = /^(`{3,}|~{3,})/.test(nt)
+      const isHeading = /^ {0,3}#{1,6}[ \t]+\S/.test(next)
+      const isImage = /^ {0,3}!\[[^\]]*\]\([^)]*\)[ \t]*$/.test(next)
+      if (j < lines.length && !isBlockFence && !isHeading && !isImage) {
+        out.push({ line: j, kind: 'after-image' })
+        i = j
+      }
+      continue
+    }
   }
   return out
 }
@@ -373,52 +412,210 @@ function ensureMirror(el: HTMLTextAreaElement): HTMLDivElement {
   return mirrorEl
 }
 
-function measureSourceTops(md: string, lineIdx: number[]): number[] {
+function measureSourceTops(
+  md: string,
+  lines: SourceAnchorLine[]
+): Array<{ top: number; bottom: number; kind: AnchorKind }> {
   const ta = contentEl.value
-  if (!ta || !lineIdx.length) return []
+  if (!ta || !lines.length) return []
   const mirror = ensureMirror(ta)
-  const lines = md.split('\n')
+  const all = md.split('\n')
   mirror.textContent = ''
   const marks: HTMLElement[] = []
   let cursor = 0
-  for (const li of lineIdx) {
-    const before = lines.slice(cursor, li).join('\n')
-    if (before) mirror.appendChild(document.createTextNode(`${before}\n`))
+  for (const item of lines) {
+    // 注意：不能写 `if (before)` —— 两锚点之间若只有空行，before 是空串，
+    // 跳过就会漏掉这些空行的行高（每张图后丢一行 ≈21px，长篇累积成明显漂移）。
+    // 判据必须是「中间确实有行」。
+    if (cursor < item.line) {
+      mirror.appendChild(document.createTextNode(`${all.slice(cursor, item.line).join('\n')}\n`))
+    }
     const mark = document.createElement('span')
-    mark.textContent = lines[li] ?? ''
+    mark.textContent = all[item.line] ?? ''
     mirror.appendChild(mark)
     mirror.appendChild(document.createTextNode('\n'))
     marks.push(mark)
-    cursor = li + 1
+    cursor = item.line + 1
   }
-  const rest = lines.slice(cursor).join('\n')
+  const rest = all.slice(cursor).join('\n')
   if (rest) mirror.appendChild(document.createTextNode(rest))
-  return marks.map((m) => m.offsetTop)
+  return marks.map((m, i) => {
+    const kind = lines[i]?.kind ?? 'heading'
+    const top = m.offsetTop
+    // 图片行只有一行高（约 20px），预览里却是几百像素的整块图；
+    // 给出「行顶→图顶」「行底→图底」两个锚点，让这一个行高内平滑穿过整张图。
+    return { top, bottom: kind === 'image' ? top + m.offsetHeight : top, kind }
+  })
 }
 
-function measurePreviewTops(count: number): number[] {
+/** 预览侧顶层块分类：标题块 / 独占图片块 / 普通文本块 */
+interface PreviewBlock {
+  el: HTMLElement
+  kind: 'heading' | 'image' | 'text'
+  img?: HTMLImageElement
+}
+
+function previewBlocks(): PreviewBlock[] {
   const pv = previewEl.value
   if (!pv) return []
-  const heads = Array.from(pv.querySelectorAll('h1, h2, h3, h4, h5, h6')) as HTMLElement[]
-  const pvTop = pv.getBoundingClientRect().top
-  return heads.slice(0, count).map((h) => h.getBoundingClientRect().top - pvTop + pv.scrollTop)
+  const out: PreviewBlock[] = []
+  for (const el of Array.from(pv.children) as HTMLElement[]) {
+    const tag = el.tagName
+    if (/^H[1-6]$/.test(tag)) {
+      out.push({ el, kind: 'heading' })
+      continue
+    }
+    const img = el.querySelector('img')
+    // 段落里只有一张图（可能带 alt 文本）才算「图片块」，行内图不算
+    if (img && (el.textContent ?? '').trim() === '' ) {
+      out.push({ el, kind: 'image', img })
+      continue
+    }
+    out.push({ el, kind: 'text' })
+  }
+  return out
 }
 
-/** 内容/视图/宽度变化后重建锚点；两侧标题数量不一致就退回比例同步 */
+/**
+ * 量预览侧锚点偏移。
+ *
+ * 按源码锚点类型序列（heading / image / after-image）在预览块序列里
+ * 顺次匹配；对不上就返回 null，由调用方退回纯标题锚点。
+ */
+function measurePreviewTops(
+  kinds: AnchorKind[]
+): Array<{ top: number; bottom: number }> | null {
+  const pv = previewEl.value
+  if (!pv) return null
+  const blocks = previewBlocks()
+  if (!kinds.length) return []
+  const pvTop = pv.getBoundingClientRect().top
+  const topOf = (el: HTMLElement): number => el.getBoundingClientRect().top - pvTop + pv.scrollTop
+
+  const out: Array<{ top: number; bottom: number }> = []
+  let cursor = 0
+  let lastImageIdx = -1
+  for (const kind of kinds) {
+    if (kind === 'heading') {
+      while (cursor < blocks.length && blocks[cursor]?.kind !== 'heading') cursor += 1
+      const b = blocks[cursor]
+      if (!b) return null
+      out.push({ top: topOf(b.el), bottom: topOf(b.el) })
+      cursor += 1
+      continue
+    }
+    if (kind === 'image') {
+      while (cursor < blocks.length && blocks[cursor]?.kind !== 'image') cursor += 1
+      const b = blocks[cursor]
+      if (!b) return null
+      const imgRect = b.img?.getBoundingClientRect()
+      const top = imgRect ? imgRect.top - pvTop + pv.scrollTop : topOf(b.el)
+      const bottom = imgRect ? top + imgRect.height : top
+      out.push({ top, bottom })
+      lastImageIdx = cursor
+      cursor += 1
+      continue
+    }
+    // after-image：紧跟在刚匹配到的图片块之后的那个文本块
+    const idx = lastImageIdx + 1
+    const b = blocks[idx]
+    if (!b || b.kind === 'image') return null
+    out.push({ top: topOf(b.el), bottom: topOf(b.el) })
+    cursor = idx + 1
+  }
+  return out
+}
+
+/** 预览里的图片解码完成后高度才确定，必须重量一次锚点 */
+const previewImgHooked = new WeakSet<HTMLImageElement>()
+function hookPreviewImages(): HTMLImageElement[] {
+  const pv = previewEl.value
+  if (!pv) return []
+  const imgs = Array.from(pv.querySelectorAll('img'))
+  for (const img of imgs) {
+    if (previewImgHooked.has(img)) continue
+    previewImgHooked.add(img)
+    img.addEventListener('load', onSplitResize, { once: true })
+  }
+  return imgs
+}
+
+/**
+ * 等图片解码后重建锚点。
+ *
+ * data URL 图片插入 DOM 后 `complete` 往往已是 true（尺寸可取），但此时
+ * 还没完成解码/布局 —— `getBoundingClientRect().height` 仍是 0。若只靠
+ * `load` 事件补测，complete 已为 true 的图片永远不会再触发 load，
+ * 图片锚点底边就会被钉死在 0 高度，整篇越往后偏得越多。
+ */
+let imgDecodeSeq = 0
+async function settlePreviewImages(): Promise<void> {
+  const seq = ++imgDecodeSeq
+  const imgs = hookPreviewImages()
+  if (!imgs.length) return
+  await Promise.allSettled(
+    imgs.map((img) =>
+      typeof img.decode === 'function' ? img.decode() : Promise.resolve()
+    )
+  )
+  // 期间又渲染了新内容 → 交给新一轮
+  if (seq !== imgDecodeSeq) return
+  rebuildAnchors()
+}
+
+/** 内容/视图/宽度变化后重建锚点；两侧锚点数量不一致就退回比例同步 */
 function rebuildAnchors(): void {
   if (viewMode.value !== 'split' || !contentEl.value || !previewEl.value) {
     anchors.value = []
     return
   }
   const md = form.contentMarkdown || ''
-  const lineIdx = sourceHeadingLines(md)
-  const srcTops = measureSourceTops(md, lineIdx)
-  const pvTops = measurePreviewTops(lineIdx.length)
-  if (!lineIdx.length || pvTops.length !== srcTops.length) {
+  const lines = sourceAnchorLines(md)
+  if (!lines.length) {
     anchors.value = []
     return
   }
-  anchors.value = srcTops.map((srcTop, i) => ({ srcTop, pvTop: pvTops[i] ?? 0 }))
+  const kinds = lines.map((l) => l.kind)
+  const src = measureSourceTops(md, lines)
+  const pv = measurePreviewTops(kinds)
+  if (pv && pv.length === src.length) {
+    const out: ScrollAnchor[] = []
+    for (let i = 0; i < src.length; i += 1) {
+      const s = src[i]
+      const p = pv[i]
+      if (!s || !p) continue
+      out.push({ srcTop: s.top, pvTop: p.top })
+      // 图片额外补一个「行底 ↔ 图底」锚点，否则图片高度差会整段累积到后面
+      if (s.kind === 'image' && p.bottom > p.top) out.push({ srcTop: s.bottom, pvTop: p.bottom })
+    }
+    anchors.value = dedupeAnchors(out)
+    return
+  }
+  // 图片对不上 → 退回只用标题锚点（至少保证标题处对齐）
+  const headingLines = lines.filter((l) => l.kind === 'heading')
+  if (!headingLines.length) {
+    anchors.value = []
+    return
+  }
+  const hSrc = measureSourceTops(md, headingLines)
+  const hPv = measurePreviewTops(headingLines.map(() => 'heading' as AnchorKind))
+  if (!hPv || hPv.length !== hSrc.length) {
+    anchors.value = []
+    return
+  }
+  anchors.value = dedupeAnchors(
+    hSrc.map((s, i) => ({ srcTop: s.top, pvTop: hPv[i]?.top ?? 0 }))
+  )
+}
+/** 去掉重复/倒退的锚点（图片行底与紧邻段落顶可能重合，重复会让折线回折） */
+function dedupeAnchors(list: ScrollAnchor[]): ScrollAnchor[] {
+  const out: ScrollAnchor[] = []
+  for (const a of list) {
+    const prev = out[out.length - 1]
+    if (prev && (a.srcTop <= prev.srcTop || a.pvTop <= prev.pvTop)) continue
+    out.push(a)
+  }
+  return out
 }
 
 /** 生成 [源位置, 目标位置] 折线点，含首尾边界 */
@@ -486,6 +683,8 @@ function onPreviewScroll(): void {
 watch([publishedHtml, viewMode], () => {
   void nextTick(() => {
     rebuildAnchors()
+    // 图片此时可能还没解码完（height=0），解码后补测一次
+    void settlePreviewImages()
   })
 })
 watch(
@@ -495,15 +694,18 @@ watch(
     window.clearTimeout(anchorTimer)
     anchorTimer = window.setTimeout(() => {
       rebuildAnchors()
+      void settlePreviewImages()
     }, 300)
   }
 )
 let anchorTimer = 0
 function onSplitResize(): void {
   rebuildAnchors()
+  void settlePreviewImages()
 }
 onMounted(() => {
   window.addEventListener('resize', onSplitResize, { passive: true })
+  void settlePreviewImages()
 })
 onBeforeUnmount(() => {
   window.removeEventListener('resize', onSplitResize)
