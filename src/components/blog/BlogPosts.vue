@@ -437,12 +437,6 @@ function displayTime(row: BlogArticle): string {
             <span class="ba-cell-muted">{{ store.categoryName(row.categoryId) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="标签" min-width="140">
-          <template #default="{ row }">
-            <span v-if="store.tagNames(row.tagIds).length === 0" class="ba-cell-muted">—</span>
-            <span v-for="name in store.tagNames(row.tagIds)" :key="name" class="ba-chip">#{{ name }}</span>
-          </template>
-        </el-table-column>
         <el-table-column label="创建时间" width="160" align="center">
           <template #default="{ row }">
             <span class="ba-cell-muted">{{ formatDateTime(row.createdAt) }}</span>
@@ -453,7 +447,7 @@ function displayTime(row: BlogArticle): string {
             <span class="ba-cell-muted">{{ displayTime(row) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="240" align="center" class-name="ewt-op-col">
+        <el-table-column label="操作" width="240" align="center" class-name="ewt-op-col" fixed="right">
           <template #default="{ row }">
             <el-button
               size="small"
