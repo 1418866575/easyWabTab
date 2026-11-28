@@ -159,6 +159,8 @@ const mdHelpItems: MdHelpItem[] = [
 // ---------- Markdown 工具栏 ----------
 /** 正文 textarea 引用，用于读取选区并恢复光标 */
 const contentEl = ref<HTMLTextAreaElement | null>(null)
+/** 实时预览容器引用，分屏时与 textarea 同步滚动 */
+const previewEl = ref<HTMLElement | null>(null)
 /** 隐藏的图片文件选择框 */
 const fileInput = ref<HTMLInputElement | null>(null)
 
@@ -295,6 +297,220 @@ function scrollEditor(block: 'start' | 'end'): void {
   if (!host) return
   host.scrollTo({ top: block === 'start' ? 0 : host.scrollHeight, behavior: 'smooth' })
 }
+
+// ---------- 分屏左右同步滚动 ----------
+/**
+ * 两侧可滚动距离天然不等（Markdown 源与渲染后的 HTML 行高/段边距都不同），
+ * 所以不能按像素滚，也不能只按"滚动比例"——比例会让同一屏幕位置漂好几节。
+ *
+ * 这里按**标题锚点**对齐：Markdown 的每个 `#` 标题在预览里都有对应的 h1~h6，
+ * 取两侧锚点的像素位置做分段线性插值；夹在首尾锚点之外的部分按比例延伸到边界。
+ * 只有鼠标悬停/聚焦的那一侧会驱动另一侧，避免两边互抢。
+ *
+ * textarea 取不到某行的像素位置，用同款样式的隐藏镜像 div 复刻文本来量。
+ */
+const scrollSide = ref<'edit' | 'preview' | null>(null)
+const scrollSyncLock = ref(false)
+
+interface ScrollAnchor {
+  /** 该标题距源文本内容顶部的像素偏移 */
+  srcTop: number
+  /** 同一标题距预览内容顶部的像素偏移 */
+  pvTop: number
+}
+
+const anchors = ref<ScrollAnchor[]>([])
+let mirrorEl: HTMLDivElement | null = null
+
+/** 抽出 Markdown 里的标题行号（跳过围栏代码块里的 `#`） */
+function sourceHeadingLines(md: string): number[] {
+  const lines = md.split('\n')
+  const out: number[] = []
+  let fence = ''
+  for (let i = 0; i < lines.length; i += 1) {
+    const raw = lines[i] ?? ''
+    const t = raw.trimStart()
+    const f = /^(`{3,}|~{3,})/.exec(t)
+    if (f) {
+      if (!fence) fence = f[1][0] ?? '`'
+      else if (t.startsWith(fence)) fence = ''
+      continue
+    }
+    if (fence) continue
+    // 至多 3 个前导空格 + 1~6 个 # + 空白 + 非空标题
+    if (/^ {0,3}#{1,6}[ \t]+\S/.test(raw)) out.push(i)
+  }
+  return out
+}
+
+/** 隐藏镜像：复制 textarea 的字体/间距/宽度，用来量标题行的 offsetTop */
+function ensureMirror(el: HTMLTextAreaElement): HTMLDivElement {
+  if (!mirrorEl) {
+    mirrorEl = document.createElement('div')
+    mirrorEl.setAttribute('aria-hidden', 'true')
+    mirrorEl.style.position = 'absolute'
+    mirrorEl.style.visibility = 'hidden'
+    mirrorEl.style.top = '0'
+    mirrorEl.style.left = '-9999px'
+    mirrorEl.style.pointerEvents = 'none'
+    document.body.appendChild(mirrorEl)
+  }
+  const cs = getComputedStyle(el)
+  const m = mirrorEl.style
+  m.width = `${el.clientWidth}px`
+  m.boxSizing = cs.boxSizing
+  m.font = cs.font
+  m.fontFamily = cs.fontFamily
+  m.fontSize = cs.fontSize
+  m.fontWeight = cs.fontWeight
+  m.lineHeight = cs.lineHeight
+  m.letterSpacing = cs.letterSpacing
+  m.padding = cs.padding
+  m.border = cs.border
+  m.whiteSpace = 'pre-wrap'
+  m.wordBreak = cs.wordBreak
+  m.overflowWrap = cs.overflowWrap
+  return mirrorEl
+}
+
+function measureSourceTops(md: string, lineIdx: number[]): number[] {
+  const ta = contentEl.value
+  if (!ta || !lineIdx.length) return []
+  const mirror = ensureMirror(ta)
+  const lines = md.split('\n')
+  mirror.textContent = ''
+  const marks: HTMLElement[] = []
+  let cursor = 0
+  for (const li of lineIdx) {
+    const before = lines.slice(cursor, li).join('\n')
+    if (before) mirror.appendChild(document.createTextNode(`${before}\n`))
+    const mark = document.createElement('span')
+    mark.textContent = lines[li] ?? ''
+    mirror.appendChild(mark)
+    mirror.appendChild(document.createTextNode('\n'))
+    marks.push(mark)
+    cursor = li + 1
+  }
+  const rest = lines.slice(cursor).join('\n')
+  if (rest) mirror.appendChild(document.createTextNode(rest))
+  return marks.map((m) => m.offsetTop)
+}
+
+function measurePreviewTops(count: number): number[] {
+  const pv = previewEl.value
+  if (!pv) return []
+  const heads = Array.from(pv.querySelectorAll('h1, h2, h3, h4, h5, h6')) as HTMLElement[]
+  const pvTop = pv.getBoundingClientRect().top
+  return heads.slice(0, count).map((h) => h.getBoundingClientRect().top - pvTop + pv.scrollTop)
+}
+
+/** 内容/视图/宽度变化后重建锚点；两侧标题数量不一致就退回比例同步 */
+function rebuildAnchors(): void {
+  if (viewMode.value !== 'split' || !contentEl.value || !previewEl.value) {
+    anchors.value = []
+    return
+  }
+  const md = form.contentMarkdown || ''
+  const lineIdx = sourceHeadingLines(md)
+  const srcTops = measureSourceTops(md, lineIdx)
+  const pvTops = measurePreviewTops(lineIdx.length)
+  if (!lineIdx.length || pvTops.length !== srcTops.length) {
+    anchors.value = []
+    return
+  }
+  anchors.value = srcTops.map((srcTop, i) => ({ srcTop, pvTop: pvTops[i] ?? 0 }))
+}
+
+/** 生成 [源位置, 目标位置] 折线点，含首尾边界 */
+function buildMap(fromMax: number, toMax: number, fromIsSource: boolean): Array<[number, number]> {
+  const pts: Array<[number, number]> = [[0, 0]]
+  for (const a of anchors.value) {
+    const x = fromIsSource ? a.srcTop : a.pvTop
+    const y = fromIsSource ? a.pvTop : a.srcTop
+    if (x <= 0 || x >= fromMax) continue
+    const prev = pts[pts.length - 1]
+    if (prev && x <= prev[0]) continue
+    pts.push([x, y])
+  }
+  pts.push([fromMax, toMax])
+  return pts
+}
+
+function interp(pts: Array<[number, number]>, x: number): number {
+  for (let i = 1; i < pts.length; i += 1) {
+    const cur = pts[i]
+    if (!cur) continue
+    if (x <= cur[0]) {
+      const prev = pts[i - 1] ?? [0, 0]
+      const span = cur[0] - prev[0]
+      const t = span > 0 ? (x - prev[0]) / span : 0
+      return prev[1] + t * (cur[1] - prev[1])
+    }
+  }
+  return pts[pts.length - 1]?.[1] ?? 0
+}
+
+function syncScroll(from: HTMLElement, to: HTMLElement | null, fromIsSource: boolean): void {
+  if (!to || scrollSyncLock.value) return
+  const fromMax = from.scrollHeight - from.clientHeight
+  const toMax = to.scrollHeight - to.clientHeight
+  if (fromMax <= 0 || toMax <= 0) return
+  let next: number
+  if (anchors.value.length >= 2) {
+    next = interp(buildMap(fromMax, toMax, fromIsSource), from.scrollTop)
+  } else {
+    // 无可用锚点（标题太少/两侧对不上）→ 退回比例
+    next = (from.scrollTop / fromMax) * toMax
+  }
+  next = Math.max(0, Math.min(toMax, Math.round(next)))
+  if (Math.abs(to.scrollTop - next) < 1) return
+  // 加锁防止对侧 scroll 事件回灌造成抖动
+  scrollSyncLock.value = true
+  to.scrollTop = next
+  requestAnimationFrame(() => {
+    scrollSyncLock.value = false
+  })
+}
+
+function onEditScroll(): void {
+  if (viewMode.value !== 'split' || scrollSide.value !== 'edit') return
+  syncScroll(contentEl.value as HTMLElement, previewEl.value, true)
+}
+
+function onPreviewScroll(): void {
+  if (viewMode.value !== 'split' || scrollSide.value !== 'preview') return
+  syncScroll(previewEl.value as HTMLElement, contentEl.value, false)
+}
+
+/** 视图切到分屏、正文/预览重渲染、窗口尺寸变化后都要重量锚点 */
+watch([publishedHtml, viewMode], () => {
+  void nextTick(() => {
+    rebuildAnchors()
+  })
+})
+watch(
+  () => form.contentMarkdown,
+  () => {
+    if (viewMode.value !== 'split') return
+    window.clearTimeout(anchorTimer)
+    anchorTimer = window.setTimeout(() => {
+      rebuildAnchors()
+    }, 300)
+  }
+)
+let anchorTimer = 0
+function onSplitResize(): void {
+  rebuildAnchors()
+}
+onMounted(() => {
+  window.addEventListener('resize', onSplitResize, { passive: true })
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', onSplitResize)
+  window.clearTimeout(anchorTimer)
+  mirrorEl?.remove()
+  mirrorEl = null
+})
 
 /** 正文快捷键：Ctrl/Cmd+B 加粗、+I 斜体、+K 链接 */
 function onContentKeydown(e: KeyboardEvent): void {
@@ -1058,15 +1274,21 @@ async function regenerateSlug(): Promise<void> {
             spellcheck="false"
             data-testid="blog-editor-content"
             @keydown="onContentKeydown"
+            @scroll.passive="onEditScroll"
+            @mouseenter="scrollSide = 'edit'"
+            @focus="scrollSide = 'edit'"
           ></textarea>
           <!-- v-html 的内容来自 markdown-it（html:false，仅白名单图片 data URL），不含可执行脚本 -->
           <div
             v-if="viewMode !== 'edit'"
+            ref="previewEl"
             class="be-preview md-body"
             :style="typoVarStyle"
             :data-hr="typoHr || undefined"
             :data-typo="typoThemeLive?.id || undefined"
             data-testid="blog-editor-preview"
+            @scroll.passive="onPreviewScroll"
+            @mouseenter="scrollSide = 'preview'"
             v-html="publishedHtml"
           ></div>
         </div>
@@ -1433,14 +1655,17 @@ html.dark .be-head-r > .be-act-share   { --be-ink: #fca5a5; }
   display: flex;
   gap: var(--space-3);
   align-items: stretch;
-  flex-wrap: wrap;
+  /* 必须 nowrap：wrap 模式下多行 flex 的行高由内容撑开，
+     .be-main 会被正文撑到数千 px，高度链断掉 → 两侧只能跟着 .be 整体滚，
+     分屏里左右无法各自独立滚动。 */
+  flex-wrap: nowrap;
   /* 弹框形态下撑满剩余高度：正文区跟着面板一起长高，而不是留一大片空白 */
   flex: 1 1 auto;
   min-height: 0;
 }
 
 .be-main {
-  flex: 1 1 520px;
+  flex: 1 1 auto;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -1576,21 +1801,29 @@ html.dark .be-head-r > .be-act-share   { --be-ink: #fca5a5; }
 .be-preview {
   flex: 1 1 0;
   min-width: 0;
+  /* 关键：min-height:0 让 flex 子项能收缩到父容器高度以下，
+     配合父级 height 链才能真正"各自滚动"而不是被内容撑高 */
+  min-height: 0;
+  max-height: 100%;
   padding: var(--space-3);
   border: 1px solid var(--ds-line, #ececf0);
   border-radius: var(--ds-radius-card, 12px);
   background-color: var(--ds-card, #ffffff);
-  /* 跟随 .be-editor-wrap 撑满高度；编辑区自己滚，不把弹框顶长 */
-  min-height: 0;
 }
 
 .be-md {
   resize: vertical;
   font-size: var(--fs-lg, 16px);
+  /* 分屏/单编辑时自己滚，不把 .be 顶长 */
+  overflow-y: auto;
+  /* 屏蔽浏览器按滚动位置自动"锚定"内容，左右对齐靠我们的同步逻辑 */
+  overflow-anchor: none;
 }
 
 .be-preview {
   overflow-y: auto;
+  /* 同 .be-md：禁用滚动锚定，避免同步时浏览器二次修正位置 */
+  overflow-anchor: none;
   color: var(--ds-text);
   font-size: var(--font-size-sm, 14px);
   line-height: var(--line-height-relaxed, 1.75);
