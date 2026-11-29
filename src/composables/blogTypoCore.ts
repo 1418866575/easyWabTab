@@ -79,6 +79,8 @@ export const CLASSIC_THEME_ID = 't_classic'
 export const BASE_TOKENS: Record<string, string> = {
   '--t-font-size': '16px',
   '--t-line-height': '1.75',
+  // 中文长文通用舒适段距：段间留 1.2em（16px 下约 19px），
+  // 与 1.75 行高一起构成「行内松、段间更松」的阅读节奏。
   '--t-paragraph-gap': '1.2em',
   '--t-text': '#3f3f3f',
   '--t-heading': '#1f1f1f',

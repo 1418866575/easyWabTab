@@ -1471,6 +1471,7 @@ async function regenerateSlug(): Promise<void> {
             ref="contentEl"
             v-model="form.contentMarkdown"
             class="be-md"
+            :style="typoVarStyle"
             placeholder="用 Markdown 书写正文…"
             aria-label="正文 Markdown"
             spellcheck="false"
@@ -2013,22 +2014,28 @@ html.dark .be-head-r > .be-act-share   { --be-ink: #fca5a5; }
   background-color: var(--ds-card, #ffffff);
 }
 
-.be-md {
-  resize: vertical;
-  font-size: var(--fs-lg, 16px);
-  /* 分屏/单编辑时自己滚，不把 .be 顶长 */
+/* 分屏左右共用一套阅读排版：字号 16px / 行高 1.75 / 段距 0.9em。
+   两端都消费同一组 --t-*（typoVarStyle），所以切换排版主题时左右同步变化，
+   不会出现「左边 16px、右边 13px」这种一眼可见的不一致。
+   16px × 1.75 是中文长文的通用舒适区间（行宽 ~40 汉字时最易读）。 */
+.be-md,
+.be-preview {
+  font-family: var(--t-font, inherit);
+  font-size: var(--t-font-size, var(--fs-lg, 16px));
+  line-height: var(--t-line-height, var(--line-height-relaxed, 1.75));
+  letter-spacing: 0.01em;
   overflow-y: auto;
   /* 屏蔽浏览器按滚动位置自动"锚定"内容，左右对齐靠我们的同步逻辑 */
   overflow-anchor: none;
 }
 
+.be-md {
+  resize: vertical;
+  /* 分屏/单编辑时自己滚，不把 .be 顶长 */
+}
+
 .be-preview {
-  overflow-y: auto;
-  /* 同 .be-md：禁用滚动锚定，避免同步时浏览器二次修正位置 */
-  overflow-anchor: none;
   color: var(--ds-text);
-  font-size: var(--font-size-sm, 14px);
-  line-height: var(--line-height-relaxed, 1.75);
 }
 
 .be-side {
