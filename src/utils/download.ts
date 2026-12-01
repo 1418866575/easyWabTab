@@ -76,12 +76,16 @@ export function pickFileText(accept: string, maxBytes = PICK_TEXT_MAX_BYTES): Pr
  * 复制文本到剪贴板。
  * 非安全上下文（http 旧浏览器）下 navigator.clipboard 不可用 → 降级为「选中 + 提示手动复制」，
  * 而不是静默失败让用户以为已复制。
+ *
+ * @param silent 成功时不弹 toast。给「按钮自身已显示已复制」的场景用，
+ *   避免同一动作出现两处反馈（典型：博客正文代码块右上角的复制按钮，
+ *   toast 出现在右上角还会压住文章大纲）。
  */
-export async function copyText(text: string, successMsg = '已复制到剪贴板'): Promise<boolean> {
+export async function copyText(text: string, successMsg = '已复制到剪贴板', silent = false): Promise<boolean> {
   try {
     if (navigator.clipboard && window.isSecureContext) {
       await navigator.clipboard.writeText(text)
-      useToast().success(successMsg)
+      if (!silent) useToast().success(successMsg)
       return true
     }
     // 降级：textarea + execCommand（部分旧内核仍可用）
@@ -94,7 +98,7 @@ export async function copyText(text: string, successMsg = '已复制到剪贴板
     const ok = document.execCommand('copy')
     document.body.removeChild(ta)
     if (ok) {
-      useToast().success(successMsg)
+      if (!silent) useToast().success(successMsg)
       return true
     }
     useToast().warning('当前环境无法自动复制，请手动选中后复制')

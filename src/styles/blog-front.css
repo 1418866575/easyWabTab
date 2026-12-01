@@ -209,10 +209,66 @@
 .bf-post-meta .bf-dot { color: var(--bf-ink-3); }
 .bf-post-cat { color: var(--bf-accent); }
 
-/* 正文字号交由博客排版主题 --t-* 接管，此处只约束行长 */
+/* 正文字号交由博客排版主题 --t-* 接管，此处只约束行长。
+   width:100% 是必需的：父级 .bf-post 是 flex 纵向容器，而本元素带
+   margin-inline:auto —— flex 里 auto 外边距会让子项放弃 stretch 改按内容收缩，
+   短文章的正文列会缩成一条（代码块跟着变窄、复制按钮压到代码上）。
+   显式给满宽后由 max-width 兜住 780px 可读行长。 */
 .bf-post-body {
+  width: 100%;
   max-width: 780px;
   margin-inline: auto;
+}
+
+/* ── 代码块复制按钮 ────────────────────────────────────────
+   正文 HTML 由 injectCodeCopyButtons 在 <pre> 外面包一层 .md-code，
+   按钮绝对定位到容器右上角，默认半透明、hover 代码块时提亮（不抢正文）。
+   窄屏触摸设备没有 hover，改为常驻可见（opacity 用媒体查询放开）。 */
+.md-code {
+  position: relative;
+}
+.md-code-copy {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  height: var(--ds-ctl-h-sm, 32px);
+  padding: 0 var(--space-3);
+  font-size: var(--fs-caption, 12px);
+  line-height: 1;
+  color: var(--bf-ink-2);
+  background: var(--bf-card);
+  border: 1px solid var(--bf-line);
+  border-radius: var(--radius-sm, 4px);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+.md-code:hover .md-code-copy,
+.md-code-copy:focus-visible {
+  opacity: 1;
+}
+.md-code-copy:hover {
+  color: var(--bf-accent);
+  border-color: var(--bf-accent-line);
+}
+.md-code-copy:focus-visible {
+  outline: 2px solid var(--bf-accent);
+  outline-offset: 1px;
+}
+/* 复制成功：按钮短暂变主色并显示「已复制」 */
+.md-code-copy.is-copied {
+  opacity: 1;
+  color: var(--bf-on-accent);
+  background: var(--bf-accent);
+  border-color: var(--bf-accent);
+}
+@media (hover: none) {
+  .md-code-copy { opacity: 1; }
 }
 
 /* ── 文章大纲（右上角浮动卡片）────────────────────────────

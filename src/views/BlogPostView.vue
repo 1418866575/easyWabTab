@@ -17,6 +17,8 @@ import { listPublishedArticles, formatDateTime, relativeTime } from '@/composabl
 import { resolveImageRefs } from '@/composables/blogImages'
 import { renderMarkdown } from '@/composables/noteMarkdown'
 import { buildBlogToc, type BlogTocItem } from '@/composables/blogToc'
+import { CODE_COPY_CLASS, CODE_WRAP_CLASS, injectCodeCopyButtons } from '@/composables/blogCodeCopy'
+import { copyText } from '@/utils/download'
 import { useBlogShared, sharedPostToArticle, mergeTaxonomy } from '@/composables/blogShared'
 import { useBlogFrontPrefs } from '@/composables/blogFrontPrefs'
 import { resolveTypo, typoHrStyle, typoVars } from '@/composables/blogTypoCore'
@@ -61,7 +63,9 @@ const body = computed(() => {
   const md = resolveImageRefs(displayArticle.value.contentMarkdown, (id) => store.imageUrlById.get(id))
   // 找Tab 主题装饰（亮色画布设计）只在不暗色时应用；暗色降级为纯 --t-* token
   const decorated = decorateTypoHtml(renderMarkdown(md), isDark.value ? null : typoTheme.value)
-  return buildBlogToc(decorated)
+  // 代码块补复制按钮：放在最后一步，装饰管线不会覆盖按钮
+  const withToc = buildBlogToc(decorated)
+  return { html: injectCodeCopyButtons(withToc.html), toc: withToc.toc }
 })
 const html = computed(() => body.value.html)
 const toc = computed(() => body.value.toc)
@@ -76,6 +80,35 @@ function jumpToHeading(item: BlogTocItem): void {
 const activeTocId = ref('')
 /** 大纲面板展开态：桌面默认展开，窄屏默认收起（由 CSS 控制显隐，这里只管状态） */
 const tocOpen = ref(true)
+
+/**
+ * 代码块复制按钮：正文用 v-html 注入，按钮也是字符串拼进去的，
+ * 因此用事件委托在正文容器上接点击，而不是给每个按钮单独绑 @click
+ * （重新渲染时按钮会被整块替换，逐个绑定会丢监听）。
+ * 复制成功后直接在按钮上短暂显示「已复制」，2s 后恢复 —— 按钮随正文一起重渲染，
+ * 不需要跨渲染保存状态，直接改 DOM 比再引一份响应式状态更简单。
+ */
+const COPIED_LABEL = '已复制'
+function onBodyClick(e: MouseEvent): void {
+  const target = e.target as HTMLElement | null
+  const btn = target?.closest?.(`.${CODE_COPY_CLASS}`) as HTMLElement | null
+  if (!btn) return
+  // 从同一个外层容器里找代码，避免把整段代码写成 HTML 属性
+  const wrap = btn.closest(`.${CODE_WRAP_CLASS}`)
+  const codeEl = wrap?.querySelector('pre code') ?? wrap?.querySelector('pre')
+  const text = codeEl?.textContent ?? ''
+  if (!text.trim()) return
+  void copyText(text, '代码已复制', true)
+  const restore = btn.dataset.label ?? btn.textContent ?? '复制'
+  btn.dataset.label = restore
+  btn.textContent = COPIED_LABEL
+  btn.classList.add('is-copied')
+  const btn0 = btn
+  window.setTimeout(() => {
+    btn0.textContent = restore
+    btn0.classList.remove('is-copied')
+  }, 2000)
+}
 // 分类/标签名合并共享站点推送的表：访客本机查不到时也能显示真名，而不是一律「未分类」
 const allCategories = computed(() => mergeTaxonomy(store.categories, shared.taxonomy.value.categories))
 const allTags = computed(() => mergeTaxonomy(store.tags, shared.taxonomy.value.tags))
@@ -148,6 +181,7 @@ onMounted(async () => {
  * 的时刻判定不稳定，且需要同时跟踪进入/离开方向；scroll 判定更直观。
  */
 let tocScrollRaf = 0
+
 function updateActiveToc(): void {
   if (!toc.value.length) return
   const threshold = 140 // 视口顶部往下 140px 内的标题视为「当前阅读位置」
@@ -282,6 +316,7 @@ onBeforeUnmount(() => {
           :data-hr="typoHr || undefined"
           :data-typo="isDark ? undefined : typoTheme.id"
           data-testid="blog-post-body"
+          @click="onBodyClick"
           v-html="html"
         />
 
