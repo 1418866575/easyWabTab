@@ -6,12 +6,15 @@
  */
 import { computed, ref } from 'vue'
 import { fitnessImage, type FitnessMove } from './fitnessData'
+import { toWebpUrl } from './webpImage'
 
 const props = defineProps<{ move: FitnessMove }>()
 const emit = defineEmits<{ open: [] }>()
 
 const failed = ref(false)
 const imgSrc = computed(() => fitnessImage(props.move.id))
+/** 批次产物：public/fitness/<id>.webp；缺失时浏览器会回落到下面的 jpg。 */
+const imgWebp = computed(() => toWebpUrl(imgSrc.value))
 </script>
 
 <template>
@@ -23,15 +26,17 @@ const imgSrc = computed(() => fitnessImage(props.move.id))
     @click="emit('open')"
   >
     <span class="fit-media">
-      <img
-        v-if="!failed"
-        class="fit-shot"
-        :src="imgSrc"
-        :alt="move.name + ' 标准动作示范与目标肌群标注'"
-        loading="lazy"
-        decoding="async"
-        @error="failed = true"
-      />
+      <picture v-if="!failed">
+        <source :srcset="imgWebp" type="image/webp" />
+        <img
+          class="fit-shot"
+          :src="imgSrc"
+          :alt="move.name + ' 标准动作示范与目标肌群标注'"
+          loading="lazy"
+          decoding="async"
+          @error="failed = true"
+        />
+      </picture>
       <span v-else class="fit-emoji" aria-hidden="true">{{ move.emoji }}</span>
     </span>
 
@@ -83,6 +88,9 @@ const imgSrc = computed(() => fitnessImage(props.move.id))
   height: 100%;
   object-fit: contain;
 }
+/* <picture> 只是为了给浏览器选 webp/jpg，本身不参与布局：
+   display:contents 让内部 img 仍按 .fit-media 定位，不受多套一层影响。 */
+.fit-media picture { display: contents; }
 .fit-emoji { font-size: var(--fs-display); line-height: 1; }
 
 .fit-head {

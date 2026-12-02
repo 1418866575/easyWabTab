@@ -4,10 +4,15 @@
  * 排布为「大图在上、名称在下」，分类胶囊与名称同行靠右——菜名与菜品图是本页的主角。
  * 卡面本身复用全局 .ui-card，不复制第二套边框/阴影规则。
  */
+import { computed } from 'vue'
+import { webpVariantOf } from './webpImage'
 import { SAFETY_LABEL, type Recipe } from './recipeData'
 
-defineProps<{ recipe: Recipe }>()
+const props = defineProps<{ recipe: Recipe }>()
 const emit = defineEmits<{ open: [] }>()
+
+/** 卡片图只有 230~280px 宽，webp 产物限宽 900 足够，老浏览器回落 jpg。 */
+const webpSrc = computed(() => webpVariantOf(props.recipe.image))
 </script>
 
 <template>
@@ -19,7 +24,18 @@ const emit = defineEmits<{ open: [] }>()
     @click="emit('open')"
   >
     <span class="recipe-media">
-      <img v-if="recipe.image" class="recipe-thumb" :src="recipe.image" :alt="recipe.name" loading="lazy" />
+      <picture v-if="recipe.image">
+        <source v-if="webpSrc" :srcset="webpSrc" type="image/webp" />
+        <img
+          class="recipe-thumb"
+          :src="recipe.image"
+          :alt="recipe.name"
+          loading="lazy"
+          decoding="async"
+          width="230"
+          height="140"
+        />
+      </picture>
       <span v-else class="recipe-thumb recipe-thumb-fallback" aria-hidden="true">{{ recipe.emoji }}</span>
     </span>
 
@@ -54,6 +70,8 @@ const emit = defineEmits<{ open: [] }>()
 
 /* 成品图铺满卡片顶部：原文白底方图的上下留白被裁掉，菜品放到最大 */
 .recipe-media { position: relative; display: block; flex: none; }
+/* <picture> 默认 inline，不改成 block 会让内部 img 的 width:100% 失去参照 */
+.recipe-media picture { display: block; }
 .recipe-thumb {
   display: block;
   width: 100%;

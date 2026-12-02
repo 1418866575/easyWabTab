@@ -8,6 +8,7 @@ import { computed, reactive, ref } from 'vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import { DIALOG_BTN } from '@/config/dialogText'
 import { fitnessImage, fitnessStepImage, type FitnessMove } from './fitnessData'
+import { toWebpUrl } from './webpImage'
 
 const props = defineProps<{ move: FitnessMove }>()
 const emit = defineEmits<{ close: [] }>()
@@ -36,14 +37,16 @@ const STEP_LABELS: Record<number, string> = { 1: '起始位', 2: '动作中段' 
     <div class="fit-detail">
       <!-- 教学图：真实示范照 + 目标肌群中文标注（主要橙 / 辅助蓝） -->
       <div class="fit-figure">
-        <img
-          v-if="!failed"
-          :src="imgSrc"
-          :alt="move.name + ' 标准动作示范与目标肌群标注'"
-          loading="lazy"
-          decoding="async"
-          @error="failed = true"
-        />
+        <picture v-if="!failed">
+          <source :srcset="toWebpUrl(imgSrc)" type="image/webp" />
+          <img
+            :src="imgSrc"
+            :alt="move.name + ' 标准动作示范与目标肌群标注'"
+            loading="lazy"
+            decoding="async"
+            @error="failed = true"
+          />
+        </picture>
         <span v-else class="fit-figure-fallback" aria-hidden="true">{{ move.emoji }}</span>
       </div>
 
@@ -62,14 +65,16 @@ const STEP_LABELS: Record<number, string> = { 1: '起始位', 2: '动作中段' 
         <h3>动作分解</h3>
         <div class="fit-step-grid">
           <figure v-for="n in 2" :key="n" class="fit-step-item">
-            <img
-              v-if="!stepBroken[n]"
-              :src="fitnessStepImage(move.id, n === 1 ? 1 : 2)"
-              :alt="move.name + ' ' + STEP_LABELS[n]"
-              loading="lazy"
-              decoding="async"
-              @error="stepBroken[n] = true"
-            />
+            <picture v-if="!stepBroken[n]">
+              <source :srcset="toWebpUrl(fitnessStepImage(move.id, n === 1 ? 1 : 2))" type="image/webp" />
+              <img
+                :src="fitnessStepImage(move.id, n === 1 ? 1 : 2)"
+                :alt="move.name + ' ' + STEP_LABELS[n]"
+                loading="lazy"
+                decoding="async"
+                @error="stepBroken[n] = true"
+              />
+            </picture>
           </figure>
         </div>
       </section>
@@ -129,6 +134,10 @@ const STEP_LABELS: Record<number, string> = { 1: '起始位', 2: '动作中段' 
   border: 1px solid var(--color-border);
   background: var(--color-bg-hover);
 }
+/* <picture> 仅为选择 webp/jpg，display:contents 让它不参与布局，
+   内部 img 仍按 .fit-figure/.fit-step-item 的规则定位与撑满。 */
+.fit-figure picture,
+.fit-step-item picture { display: contents; }
 .fit-figure img {
   display: block;
   width: 100%;

@@ -7,6 +7,7 @@
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import { DIALOG_BTN } from '@/config/dialogText'
 import { RECIPE_SERVINGS, SAFETY_HINT, SAFETY_LABEL, type Recipe } from './recipeData'
+import { toWebpUrl } from './webpImage'
 
 defineProps<{ recipe: Recipe }>()
 const emit = defineEmits<{ close: [] }>()
@@ -28,7 +29,10 @@ const emit = defineEmits<{ close: [] }>()
       <!-- 1. 成品图片（原文无配图的菜不展示这一段） -->
       <template v-if="recipe.image">
         <h3 class="recipe-hero-title">成品图</h3>
-        <img class="recipe-hero" :src="recipe.image" :alt="recipe.name + ' 成品图'" />
+        <picture class="recipe-hero-pic">
+          <source :srcset="toWebpUrl(recipe.image)" type="image/webp" />
+          <img class="recipe-hero" :src="recipe.image" :alt="recipe.name + ' 成品图'" decoding="async" />
+        </picture>
       </template>
       <div class="recipe-meta">
         <span>{{ recipe.category }}</span>
@@ -104,6 +108,8 @@ const emit = defineEmits<{ close: [] }>()
 }
 
 /* 1. 成品图：cover 填满横幅，原文白底方图的留白被裁掉，菜品更醒目 */
+/* <picture> 只为让浏览器选 webp/jpg，display:block 去掉 inline 行盒带来的底部空隙 */
+.recipe-hero-pic { display: block; }
 .recipe-hero {
   display: block;
   width: 100%;

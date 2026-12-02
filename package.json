@@ -15,6 +15,8 @@
     "lint:style": "node scripts/check-style-tokens.mjs",
     "lint:style:report": "node scripts/check-style-tokens.mjs --strict",
     "gen:books": "node scripts/gen-books-manifest.cjs",
+    "gen:webp": "node scripts/build-webp-images.mjs",
+    "gen:webp:force": "node scripts/build-webp-images.mjs --force",
     "serve": "node scripts/serve-with-rewrites.cjs",
     "webdav-proxy": "node scripts/webdav-proxy-only.cjs",
     "wechat-proxy": "node scripts/wechat-proxy.cjs",

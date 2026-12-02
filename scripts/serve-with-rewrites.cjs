@@ -482,11 +482,21 @@ color:#7ee787;font-family:Consolas,Monaco,monospace;font-size:13px}
   res.end(html)
 }
 
+/** 图片类扩展名：这类资源体积大、内容几乎不变，值得给长缓存。 */
+const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg', '.ico', '.avif'])
+
 /**
  * 以流方式返回文件。
  * 关键：ReadStream 必须挂 error 监听，否则任何读取失败都会升级为未捕获异常并终止进程。
+ *
+ * 缓存策略（部署后「改了没生效」和「图片每次都重下」是两个相反方向的坑，必须分开处理）：
+ *  - 构建产物 /assets/*-<hash>.js|css：文件名含 hash，内容变则文件名变 → 长缓存 immutable
+ *  - 图片（/recipes、/fitness、/backgrounds、/icons …）：URL 不含 hash，不能 immutable，
+ *    否则换图后要等缓存过期；但每次回源重下整张图更糟。折中 = 短 max-age + ETag，
+ *    过期后浏览器发 If-None-Match，命中即 304（约 200 字节），比整图重传省几个数量级。
+ *  - html / json / 其它：no-cache 保证立刻生效，但同样带 ETag，避免每次都整包重传。
  */
-function sendFile(fullPath, res, contentType, isSpaFallback) {
+function sendFile(fullPath, req, res, contentType, isSpaFallback) {
   fs.stat(fullPath, (err, stats) => {
     if (err || !stats.isFile()) {
       if (isSpaFallback) {
@@ -497,15 +507,35 @@ function sendFile(fullPath, res, contentType, isSpaFallback) {
       }
       return
     }
-    // 缓存策略（部署后「改了没生效」的常见根因就是 index.html 被缓存住，
-    // 于是浏览器继续引用旧 hash 资源，等于一直跑旧代码）：
-    //  - 构建产物 /assets/*-<hash>.js|css：文件名含 hash，内容变则文件名变 → 可长缓存 immutable
-    //  - 其它（index.html / 图片 / 图标 / SPA 兜底）：no-cache，每次都回源校验
+
     const hashedAsset = /[\\/]assets[\\/][^\\/]+-[A-Za-z0-9_-]{8,}\.(js|css)$/i.test(fullPath)
-    const cacheControl = hashedAsset
-      ? 'public, max-age=31536000, immutable'
-      : 'no-cache, must-revalidate'
-    res.writeHead(200, { 'Content-Type': contentType, 'Cache-Control': cacheControl })
+    const ext = path.extname(fullPath).toLowerCase()
+    const isImage = IMAGE_EXTS.has(ext)
+
+    // 弱 ETag：mtime + size 足够区分内容，且不需要读文件内容
+    const etag = `W/"${stats.size.toString(16)}-${Math.floor(stats.mtimeMs).toString(16)}"`
+    const ifNoneMatch = req && req.headers && req.headers['if-none-match']
+
+    const headers = {
+      'Content-Type': contentType,
+      'ETag': etag,
+      'Cache-Control': hashedAsset
+        ? 'public, max-age=31536000, immutable'
+        : isImage
+          ? 'public, max-age=604800, must-revalidate'
+          : 'no-cache, must-revalidate'
+    }
+
+    // 命中协商缓存：只回 304，不传 body（大图收益最大）
+    if (ifNoneMatch && ifNoneMatch.split(/\s*,\s*/).includes(etag)) {
+      headers['Content-Length'] = '0'
+      res.writeHead(304, headers)
+      res.end()
+      return
+    }
+
+    headers['Content-Length'] = String(stats.size)
+    res.writeHead(200, headers)
     const stream = fs.createReadStream(fullPath)
     stream.on('error', (e) => {
       console.error(`[static] read failed: ${fullPath} -> ${e.message}`)
@@ -520,7 +550,7 @@ function sendFile(fullPath, res, contentType, isSpaFallback) {
   })
 }
 
-function serveStatic(filePath, res) {
+function serveStatic(filePath, req, res) {
   // Security: prevent directory traversal
   const safePath = path.normalize(filePath).replace(/^(\.\.[\/\\])+/, '')
   const fullPath = path.join(DIST_DIR, safePath)
@@ -535,18 +565,18 @@ function serveStatic(filePath, res) {
   fs.stat(fullPath, (err, stats) => {
     if (!err && stats.isFile()) {
       const ext = path.extname(fullPath).toLowerCase()
-      sendFile(fullPath, res, mimeTypes[ext] || 'application/octet-stream', false)
+      sendFile(fullPath, req, res, mimeTypes[ext] || 'application/octet-stream', false)
       return
     }
     // 目录：优先尝试目录下的 index.html
     const indexPath = path.join(fullPath, 'index.html')
     fs.stat(indexPath, (err2, stats2) => {
       if (!err2 && stats2.isFile()) {
-        sendFile(indexPath, res, 'text/html', false)
+        sendFile(indexPath, req, res, 'text/html', false)
         return
       }
       // SPA 回退：index.html 缺失时给 503 提示页，绝不裸奔 createReadStream
-      sendFile(path.join(DIST_DIR, 'index.html'), res, 'text/html', true)
+      sendFile(path.join(DIST_DIR, 'index.html'), req, res, 'text/html', true)
     })
   })
 }
@@ -858,7 +888,7 @@ if (filePath === '/games/tetris') {
   filePath = '/games/cron-generator/index.html'
 }
 
-  serveStatic(filePath, res)
+  serveStatic(filePath, req, res)
 })
 
 server.on('error', (err) => {
