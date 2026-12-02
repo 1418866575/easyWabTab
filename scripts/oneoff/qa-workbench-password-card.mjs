@@ -3,11 +3,12 @@
  *
  * 需求：
  *  1. 卡片上的「编辑」按钮删除 —— 点击整张卡片即打开编辑弹框
- *  2. 卡片上的「删除」按钮删除 —— 删除入口移到编辑弹框里
+ *  2. 卡片上的「删除」按钮删除 —— 删除入口只留在编辑弹框里
  *  3. 卡片上只留三个动作：显示密码 / 复制用户名 / 复制密码，且按钮显示汉字
+ *  4. 桌面固定 5 列；分类名独立一行（不再与站名抢宽度）；站名最多两行再省略
  *
  * 断言：
- *  S1 卡片内不存在 pwd-edit-* / pwd-delete-* 按钮
+ *  S1 卡片内不存在 pwd-edit-* / pwd-delete-* / pwd-remove-* 按钮
  *  S2 卡片内三个动作按钮文案为「显示密码」「复制用户名」「复制密码」（纯文字，非图标）
  *  S3 点击卡片空白处 → 打开弹框，标题「编辑密码」，站点名已回填
  *  S4 编辑弹框内存在「删除」按钮；新增弹框内不存在（新增态无可删对象）
@@ -17,6 +18,8 @@
  *  S8 「显示密码 / 隐藏密码」文案随可见性切换
  *  S9 弹框内删除 → 确认后条目消失且弹框自动关闭
  *  S10 无页面级 JS 异常
+ *  S11 桌面 1440 下卡片网格固定 5 列（须在删除前断言：删空后列表被空态替换）
+ *  S12 分类徽标不在 .pwd-card-head 内，而在独立的 .pwd-card-meta 里
  *
  * 用法：node scripts/qa-workbench-password-card.mjs
  */
@@ -131,8 +134,30 @@ try {
   // ---- S1 卡片上不再有编辑/删除按钮 ----
   const editBtns = await page.locator('[data-testid^="pwd-edit-"]').count()
   const delBtns = await page.locator('[data-testid^="pwd-delete-"]').count()
+  const removeBtns = await page.locator('[data-testid^="pwd-remove-"]').count()
   check('S1 卡片上无「编辑」按钮', editBtns === 0, `count=${editBtns}`)
   check('S1 卡片上无「删除」按钮', delBtns === 0, `count=${delBtns}`)
+  check('S1 卡片上无删除入口（pwd-remove-*）', removeBtns === 0, `count=${removeBtns}`)
+  check('S1 卡片上无 .pwd-del-btn 节点',
+    (await page.locator('.pwd-del-btn, .pwd-del-row').count()) === 0)
+
+  // ---- S11 桌面固定 5 列 / S12 分类独立一行（须在 S9 删空之前断言）----
+  const gridInfo = await page.evaluate(() => {
+    const list = document.querySelector('.pwd-list')
+    const head = document.querySelector('.pwd-card-head')
+    const cat = document.querySelector('.pwd-cat-badge')
+    const meta = document.querySelector('.pwd-card-meta')
+    return {
+      cols: list ? getComputedStyle(list).gridTemplateColumns.split(' ').filter(Boolean).length : 0,
+      hasMeta: !!meta,
+      catInsideHead: head && cat ? head.contains(cat) : null,
+      catInMeta: meta && cat ? meta.contains(cat) : null,
+    }
+  })
+  check('S11 桌面 1440 下卡片固定 5 列', gridInfo.cols === 5, `cols=${gridInfo.cols}`)
+  check('S12 分类徽标独立在 .pwd-card-meta 内',
+    gridInfo.hasMeta && gridInfo.catInsideHead === false && gridInfo.catInMeta === true,
+    JSON.stringify(gridInfo))
 
   // ---- S2 三个动作按钮为汉字 ----
   const toggleText = (await page.locator('[data-testid^="pwd-toggle-"]').first().innerText()).trim()

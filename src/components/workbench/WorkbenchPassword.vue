@@ -556,7 +556,6 @@ watch(
               @error="(e: Event) => ((e.target as HTMLImageElement).style.display = 'none')"
             />
             <span class="pwd-site-name" :title="entry.siteName">{{ entry.siteName }}</span>
-            <span class="pwd-cat-badge" :data-testid="`pwd-cat-badge-${entry.id}`">{{ categoryName(entry.categoryId) }}</span>
             <a
               class="pwd-icon-btn pwd-open"
               :href="entry.url"
@@ -568,13 +567,18 @@ watch(
               @keydown.stop
             >↗</a>
           </div>
+          <!-- 分类名独立一行：原来挤在标题行会与站点名抢宽度，双方都被省略号截断 -->
+          <div class="pwd-card-meta">
+            <span class="pwd-cat-badge" :data-testid="`pwd-cat-badge-${entry.id}`">{{ categoryName(entry.categoryId) }}</span>
+          </div>
           <div class="pwd-details">
             <span class="pwd-username" :title="entry.username">{{ entry.username }}</span>
             <span class="pwd-masked" :title="isPasswordVisible(entry.id) ? entry.password : ''">
               {{ isPasswordVisible(entry.id) ? entry.password : '••••••••' }}
             </span>
           </div>
-          <!-- 卡片内保留三个查看/复制动作（编辑靠点整张卡片）；删除另给常显入口 -->
+          <!-- 卡片内保留三个查看/复制动作（编辑靠点整张卡片）
+               删除入口只在编辑弹框内（卡片曾有的 .pwd-del-row 已移除） -->
           <div class="pwd-actions" @click.stop @keydown.stop>
             <el-button
               text
@@ -594,16 +598,6 @@ watch(
               :data-testid="`pwd-copy-password-${entry.id}`"
               @click="copyToClipboard(entry.password, '密码')"
             >复制密码</el-button>
-          </div>
-          <!-- 卡片常显删除入口：单独一行，不与三个查看/复制动作混排避免误点；
-               @click.stop 防止连带打开编辑弹框；handleDelete 自带二次确认 -->
-          <div class="pwd-del-row" @click.stop @keydown.stop>
-            <button
-              type="button"
-              class="pwd-del-btn"
-              :data-testid="`pwd-remove-${entry.id}`"
-              @click="handleDelete(entry.id)"
-            >删除</button>
           </div>
         </div>
         </TransitionGroup>
@@ -869,15 +863,15 @@ watch(
 .pwd-cat-tabs-group {
   flex-wrap: wrap;
 }
-/* 卡片头部分类徽标 */
+/* 卡片头部分类徽标（现已移到标题下方独立一行） */
 .pwd-cat-badge {
-  flex-shrink: 0;
-  max-width: 90px;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--fs-caption, 12px);
-  padding: 1px 8px;
+  line-height: 1.6;
+  padding: 0 var(--space-2);
   border-radius: var(--radius-full, 9999px);
   color: var(--color-primary-text);
   background: var(--color-primary-light, #eff6ff);
@@ -944,14 +938,26 @@ html.dark .pwd-cat-badge {
   border-color: var(--color-primary);
 }
 
-/* ===== 列表（卡片网格）：auto-fill 随可用宽度自适应列数，不再固定 5 列 ===== */
+/* ===== 列表（卡片网格）：桌面固定 5 列，逐档降列保证窄屏不挤 =====
+ * 固定列数而不是 auto-fill：卡片内容是「图标+站名/分类/账号/密码/三个动作」的定长结构，
+ * auto-fill 在宽屏会排到 7-8 列把每张卡压到 160px 以下，站名与分类被截成两个字。
+ * 下面的档位按可用宽度递减：5 → 4 → 3 → 2 → 1。 */
 .pwd-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 10px;
   align-content: start;
 }
 
+@media (max-width: 1360px) {
+  .pwd-list { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (max-width: 1100px) {
+  .pwd-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 860px) {
+  .pwd-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 /* 移动端（≤768px）：单列全量渲染 */
 @media (max-width: 768px) {
   .pwd-list {
@@ -1006,9 +1012,21 @@ html.dark .pwd-cat-badge {
   font-size: var(--fs-sm, 13px);
   font-weight: 600;
   color: var(--color-text);
+  /* 站名优先完整显示：独占标题行（分类已移到下一行），最多两行再省略。
+     原来单行 + 与分类徽标抢宽度，稍长的名字就被截成三四个字。 */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+
+/* 分类名独立一行：给足宽度，不做 90px 截断 */
+.pwd-card-meta {
+  display: flex;
+  min-width: 0;
 }
 
 .pwd-details {
@@ -1041,45 +1059,26 @@ html.dark .pwd-cat-badge {
 }
 
 /* 卡片内的动作按钮：文字版（原来是眼睛/复制图标，看不出功能）。
- * 5 列网格下单卡宽约 200px，三个中文按钮一行放不下时会自动换行，故允许 flex-wrap。
+ * 5 列固定网格下单卡宽约 230px，三个中文按钮平铺正好一行；用 flex:1 + 等分
+ * 让三个按钮均分宽度，而不是各按文字宽度参差排列。
  * 选择器写成 .pwd-actions .pwd-action-btn（而非单类）：Element Plus 的 .el-button.is-text
  * 与本类同特异性，靠后代选择器抬一级才能稳定覆盖其 padding / margin-left。 */
 .pwd-actions .pwd-action-btn {margin-left: 0;
-  padding: 0;
-  min-height: 0;
-  height: auto;
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0 2px;
   font-size: var(--fs-caption, 12px);
   line-height: 1.4;
   color: var(--color-text-secondary);
-  min-width: 36px;
-  height: 36px;}
+  height: 32px;}
 
 .pwd-actions .pwd-action-btn:hover {
   color: var(--color-primary-text);
   background: var(--color-bg-hover, #f1f5f9);
 }
 
-/* 卡片常显删除入口：独立一行，与三个查看/复制动作分开，避免误点；
-   不放进 .pwd-actions，动作区仍保持 3 个按钮 */
-.pwd-del-row {
-  display: flex;
-  justify-content: flex-end;
-}
-
-.pwd-del-btn {
-  min-height: 32px;
-  padding: 2px 8px;
-  background: none;
-  border: none;
-  border-radius: var(--radius-sm, 4px);
-  color: var(--color-error-text);
-  font-size: var(--fs-caption, 12px);
-  cursor: pointer;
-}
-
-.pwd-del-btn:hover {
-  background: var(--color-bg-hover, #f1f5f9);
-}
+/* 卡片常显删除入口已移除（删除只在编辑弹框内）。
+ * 原 .pwd-del-row / .pwd-del-btn 规则已随模板节点一并删除，避免留下永不命中的死样式。 */
 
 /* 「打开网站 ↗」常显：原 opacity:0.6 让入口半隐，移动端更难发现；
    去掉透明度及只服务于它的 transition / hover opacity */
@@ -1102,8 +1101,7 @@ html.dark .pwd-cat-badge {
   background: var(--color-bg-card, var(--color-bg-hover));
 }
 
-/* 删除入口：卡片常显按钮见 .pwd-del-row，编辑弹框内保留 .pwd-btn-delete；
-   两者共用 handleDelete 的二次确认逻辑。 */
+/* 删除入口只在编辑弹框内（.pwd-btn-delete），卡片上已无删除按钮。 */
 
 /* ===== 空态：复用全局 .empty-state（src/style.css，.wb-content 作用域） ===== */
 
