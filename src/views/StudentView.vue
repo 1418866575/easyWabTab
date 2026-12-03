@@ -555,6 +555,10 @@ async function onOnboardingComplete() {
 .st-menu.collapsed .st-menu-label {
   display: none;
 }
+.st-menu.collapsed .st-menu-item {
+  justify-content: center;
+  padding: 9px 0;
+}
 
 /* 菜单项列表：可独立纵向滚动，避免菜单项超出后被裁切 */
 .st-menu-list {
@@ -597,33 +601,68 @@ async function onOnboardingComplete() {
 .st-menu-item {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 14px;
+  gap: var(--space-2);
+  position: relative;
+  min-height: 40px;
+  margin: 0 var(--space-2);
+  padding: 9px 10px;
   border: none;
+  border-radius: var(--snav-radius);
   background: transparent;
-  color: inherit;
+  color: var(--color-text-secondary);
   cursor: pointer;
-  font-size: var(--fs-body, 14px);
-  transition: background 0.15s;
+  font-size: var(--fs-sm);
+  text-align: left;
+  transition: background-color var(--motion-duration) var(--motion-ease),
+    color var(--motion-duration) var(--motion-ease);
+}
+.st-menu-item:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
 }
 .st-menu-item:hover {
-  background: var(--color-hover, #f3f4f6);
+  background: var(--snav-hover);
+}
+.st-menu-item:hover .st-menu-icon {
+  color: var(--color-primary-text);
 }
 .st-menu-item.active {
-  background: var(--color-primary-soft, rgba(59, 130, 246, 0.12));
-  border-left: 3px solid var(--color-primary, #3b82f6);
-  padding-left: 11px;
+  background: var(--snav-active);
+  color: var(--snav-active-text);
+  font-weight: var(--font-weight-medium);
+}
+.st-menu-item.active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: var(--snav-bar-w);
+  height: 18px;
+  border-radius: var(--radius-full);
+  background-color: var(--snav-bar);
+  transform: translateY(-50%);
 }
 
 .st-menu-icon {
   display: inline-flex;
-  width: 20px;
-  height: 20px;
+  align-items: center;
+  justify-content: center;
+  width: var(--snav-icon-size);
+  height: var(--snav-icon-size);
   flex-shrink: 0;
+  color: var(--color-text-muted);
+  transition: color var(--motion-duration) var(--motion-ease);
+}
+.st-menu-item.active .st-menu-icon {
+  color: var(--snav-active-text);
 }
 
 .st-menu-label {
-  font-size: var(--fs-sm, 13px);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-sm);
 }
 
 .st-content {
@@ -767,15 +806,8 @@ html.dark .st-menu {
   background: var(--color-surface);
   border-bottom-color: var(--color-border);
 }
-html.dark .st-menu-item {
-  color: var(--color-text);
-}
-html.dark .st-menu-item:hover {
-  background: var(--color-hover);
-}
-html.dark .st-menu-item.active {
-  background: var(--color-primary-soft);
-}
+/* 菜单项 hover/active 统一走 --snav-* token，dark.css 重定义其引用的
+   --color-primary-soft / --color-primary-text，明暗自动一致，无需重复覆盖。 */
 
 /* 移动端底部 Tab Bar 暗色兜底：边框改顶部 + 加深阴影（与 WorkbenchView 一致） */
 @media (max-width: 768px) {

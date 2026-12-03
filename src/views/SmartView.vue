@@ -293,7 +293,11 @@ async function handleSyncNowClick(): Promise<void> {
   flex-direction: column;
   gap: 2px;
   padding: 2px 8px 8px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border) transparent;
 }
+.sv-nav::-webkit-scrollbar { width: 6px; }
+.sv-nav::-webkit-scrollbar-thumb { background-color: var(--color-border); border-radius: var(--radius-full); }
 
 /* 收起 / 展开：外观复用教师台 `.tw-btn .tw-btn-sm`（白底描边胶囊、30px 高、12px/500、
    hover 只变底色），本类只留布局——整行铺满 + 左对齐 + 与菜单项同宽。
@@ -310,31 +314,44 @@ async function handleSyncNowClick(): Promise<void> {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  position: relative;
   width: 100%;
   min-height: 38px;
   padding: 0 10px;
   border: none;
-  border-radius: var(--radius-sm, 8px);
+  border-radius: var(--snav-radius);
   background-color: transparent;
-  color: var(--color-text);
+  color: var(--color-text-secondary);
   font-family: inherit;
-  font-size: var(--font-size-sm, 13px);
+  font-size: var(--fs-sm);
   text-align: left;
   cursor: pointer;
-  transition: background-color var(--motion-duration, 0.2s) var(--motion-ease, ease),
-    color var(--motion-duration, 0.2s) var(--motion-ease, ease);
+  transition: background-color var(--motion-duration) var(--motion-ease),
+    color var(--motion-duration) var(--motion-ease);
 }
 
-.sv-nav-item:hover { background-color: var(--color-bg-hover, #f1f5f9); }
+.sv-nav-item:hover { background-color: var(--snav-hover); }
+.sv-nav-item:hover .sv-nav-icon { color: var(--color-primary-text); }
 
 .sv-nav-item.active {
-  background-color: var(--color-primary-soft, #eff6ff);
-  color: var(--color-primary-text);
-  font-weight: var(--font-weight-medium, 500);
+  background-color: var(--snav-active);
+  color: var(--snav-active-text);
+  font-weight: var(--font-weight-medium);
+}
+.sv-nav-item.active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: var(--snav-bar-w);
+  height: 18px;
+  border-radius: var(--radius-full);
+  background-color: var(--snav-bar);
+  transform: translateY(-50%);
 }
 
 .sv-nav-item:focus-visible {
-  outline: 2px solid var(--color-primary, #3b82f6);
+  outline: 2px solid var(--color-primary);
   outline-offset: -2px;
 }
 
@@ -343,9 +360,12 @@ async function handleSyncNowClick(): Promise<void> {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: 16px;
-  color: inherit;
+  width: var(--snav-icon-size);
+  height: var(--snav-icon-size);
+  color: var(--color-text-muted);
+  transition: color var(--motion-duration) var(--motion-ease);
 }
+.sv-nav-item.active .sv-nav-icon { color: var(--snav-active-text); }
 
 .sv-nav-label {
   flex: 1 1 auto;

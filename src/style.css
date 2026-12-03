@@ -242,6 +242,19 @@
   --motion-duration: 220ms;
   --motion-ease: cubic-bezier(0.4, 0, 0.2, 1);
 
+  /* ===== 工作台侧栏视觉统一（6 个工作台共享；教师台保留自身样式）=====
+     目标：把个人 / 销售 / 学生 / 健康 / 智能 / 博客后台侧栏收敛为同一套视觉语言。
+     这里只放「外观」取值——选中态左侧高亮条、图标尺寸、圆角、hover/选中底色。
+     布局尺寸（宽度 / 折叠宽度 / testid / 类名）一律不动，避免破坏一屏布局与 QA 守卫。 */
+  --snav-radius: var(--radius-md);          /* 菜单项圆角 8px */
+  --snav-icon-size: 18px;                    /* 统一线性图标尺寸 */
+  --snav-bar-w: 3px;                         /* 选中态左侧高亮条宽度 */
+  --snav-bar: var(--color-primary);          /* 高亮条 / 选中图标着色（实底/图标用 500 级） */
+  --snav-hover: var(--color-bg-hover);       /* hover 浅底 */
+  --snav-active: var(--color-primary-soft);  /* 选中软底 */
+  --snav-active-text: var(--color-primary-text); /* 选中文字（软底上达 AA 的档位） */
+  --snav-divider: var(--color-border);       /* 分组/底部细分隔线 */
+
   /* z-index 层级 */
   --z-dropdown: 100;
   --z-modal: 200;

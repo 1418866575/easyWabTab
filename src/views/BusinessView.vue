@@ -548,7 +548,11 @@ onMounted(async () => {
   flex-direction: column;
   gap: var(--space-1);
   padding: 2px 8px 8px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border) transparent;
 }
+.bs-side-nav::-webkit-scrollbar { width: 6px; }
+.bs-side-nav::-webkit-scrollbar-thumb { background-color: var(--color-border); border-radius: var(--radius-full); }
 
 /* 侧栏底部恒定两枚：皮肤交全局 .ui-btn--pill，本地只定布局 */
 .bs-side-foot {
@@ -685,15 +689,22 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  position: relative;
+  min-height: 38px;
   padding: 9px 10px;
   border: 1px solid transparent;
-  border-radius: var(--radius-sm, 4px);
+  border-radius: var(--snav-radius);
   background-color: transparent;
   color: var(--color-text-secondary);
-  font-size: var(--font-size-sm, 13px);
+  font-size: var(--fs-sm);
   text-align: left;
   cursor: pointer;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition: background-color var(--motion-duration) var(--motion-ease),
+    color var(--motion-duration) var(--motion-ease);
+}
+.bs-menu-item:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
 }
 
 .bs-menu-icon {
@@ -701,8 +712,10 @@ onMounted(async () => {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: 20px;
-  font-size: var(--fs-md, 15px);
+  width: var(--snav-icon-size);
+  height: var(--snav-icon-size);
+  color: var(--color-text-muted);
+  transition: color var(--motion-duration) var(--motion-ease);
 }
 
 .bs-menu-label {
@@ -713,13 +726,30 @@ onMounted(async () => {
 }
 
 .bs-menu-item:hover {
-  background-color: var(--color-bg-hover, #f1f5f9);
+  background-color: var(--snav-hover);
+}
+.bs-menu-item:hover .bs-menu-icon {
+  color: var(--color-primary-text);
 }
 
 .bs-menu-item.active {
-  background-color: var(--color-primary-soft, #eff6ff);
-  color: var(--color-primary-text);
-  font-weight: var(--font-weight-medium, 500);
+  background-color: var(--snav-active);
+  color: var(--snav-active-text);
+  font-weight: var(--font-weight-medium);
+}
+.bs-menu-item.active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: var(--snav-bar-w);
+  height: 18px;
+  border-radius: var(--radius-full);
+  background-color: var(--snav-bar);
+  transform: translateY(-50%);
+}
+.bs-menu-item.active .bs-menu-icon {
+  color: var(--snav-active-text);
 }
 
 .bs-content {
@@ -748,20 +778,9 @@ html.dark .bs-menu {
 }
 
 /* 收起按钮的暗色由 .tw-btn 的 token 自动翻转，这里不再单独覆盖
-   （旧的自写暗色会把文字压成 secondary、hover 改色，与教师台不一致） */
-html.dark .bs-menu-item {
-  color: var(--color-text-secondary);
-}
-
-html.dark .bs-menu-item:hover {
-  background-color: var(--color-bg-hover, #374151);
-  color: var(--color-text);
-}
-
-html.dark .bs-menu-item.active {
-  background-color: var(--dark-accent-surface);
-  color: var(--dark-accent-text);
-}
+   （旧的自写暗色会把文字压成 secondary、hover 改色，与教师台不一致）
+   菜单项 hover/active 统一走 --snav-* token，dark.css 重定义其引用的
+   --color-primary-soft / --color-primary-text，明暗自动一致，无需重复覆盖。 */
 
 html.dark .bs-content {
   background-color: var(--color-bg, #111827);

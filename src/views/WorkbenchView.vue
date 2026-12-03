@@ -582,13 +582,18 @@ async function handleSyncNowClick(): Promise<void> {
 }
 
 /* 中部：分组全量菜单（12 项，顺序/名称仍由设置 store 驱动） */
-.wb-side-nav { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 2px 8px 8px; }
-/* 分组标题：字号 11px → 13px、加粗并用正文字色，作为分段的锚点而不是灰色小注脚 */
+.wb-side-nav {
+  flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 2px 8px 8px;
+  scrollbar-width: thin; scrollbar-color: var(--color-border) transparent;
+}
+.wb-side-nav::-webkit-scrollbar { width: 6px; }
+.wb-side-nav::-webkit-scrollbar-thumb { background-color: var(--color-border); border-radius: var(--radius-full); }
+/* 分组标题：更小更弱化，作为分段锚点而非与菜单项同级 */
 .wb-group-label {
   display: flex; align-items: center; justify-content: space-between; gap: 6px;
   min-height: 26px;
-  padding: 12px 8px 4px 10px; font-size: var(--fs-sm); font-weight: 600; letter-spacing: .02em;
-  color: var(--color-text-secondary, #475569); white-space: nowrap;
+  padding: 12px 8px 4px 10px; font-size: var(--fs-caption); font-weight: var(--font-weight-medium); letter-spacing: .04em;
+  color: var(--color-text-muted); white-space: nowrap;
 }
 .wb-group-label-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* 「日常」标题行右端的侧边栏按钮：轻量图标钮，不抢菜单项的视觉权重 */
@@ -657,16 +662,22 @@ async function handleSyncNowClick(): Promise<void> {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  position: relative;
+  min-height: 38px;
   padding: 9px 10px;
   border: 1px solid transparent;
-  border-radius: var(--radius-sm, 4px);
+  border-radius: var(--snav-radius);
   background-color: transparent;
   color: var(--color-text-secondary);
-  font-size: var(--font-size-sm, 13px);
+  font-size: var(--fs-sm);
   text-align: left;
   cursor: pointer;
-  transition: background-color var(--motion-duration, 220ms) var(--motion-ease, ease),
-    color var(--motion-duration, 220ms) var(--motion-ease, ease);
+  transition: background-color var(--motion-duration) var(--motion-ease),
+    color var(--motion-duration) var(--motion-ease);
+}
+.wb-menu-item:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
 }
 
 /* 统一微交互：按压缩放（菜单项不做抬升，避免侧栏/底部 Tab 割裂） */
@@ -679,6 +690,10 @@ async function handleSyncNowClick(): Promise<void> {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  width: var(--snav-icon-size);
+  height: var(--snav-icon-size);
+  color: var(--color-text-muted);
+  transition: color var(--motion-duration) var(--motion-ease);
 }
 
 /* 溢出省略作用于内部 label span（对按钮本身设 ellipsis 不会截断子 span 文本）：
@@ -690,15 +705,31 @@ async function handleSyncNowClick(): Promise<void> {
   white-space: nowrap;
 }
 
-/* hover 只变底色（教师 .tv-nav-item:hover 不变文字色），选中态才上主色 */
+/* 6 工作台统一态：hover 只变底色，选中浅底 + 左侧高亮条 + 图标着色 */
 .wb-menu-item:hover {
-  background-color: var(--color-bg-hover, #f1f5f9);
+  background-color: var(--snav-hover);
 }
-
-.wb-menu-item.active {
-  background-color: var(--color-primary-soft, #eff6ff);
+.wb-menu-item:hover .wb-menu-icon {
   color: var(--color-primary-text);
-  font-weight: var(--font-weight-medium, 500);
+}
+.wb-menu-item.active {
+  background-color: var(--snav-active);
+  color: var(--snav-active-text);
+  font-weight: var(--font-weight-medium);
+}
+.wb-menu-item.active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: var(--snav-bar-w);
+  height: 18px;
+  border-radius: var(--radius-full);
+  background-color: var(--snav-bar);
+  transform: translateY(-50%);
+}
+.wb-menu-item.active .wb-menu-icon {
+  color: var(--snav-active-text);
 }
 
 .wb-content {
@@ -742,20 +773,10 @@ html.dark .wb-menu {
 }
 
 /* 收起按钮的暗色由 .tw-btn 的 token 自动翻转，这里不再单独覆盖
-   （旧的自写暗色会把文字压成 secondary、hover 改色，与教师台不一致） */
-html.dark .wb-menu-item {
-  color: var(--color-text-secondary);
-}
-
-html.dark .wb-menu-item:hover {
-  background-color: var(--color-bg-hover, #374151);
-  color: var(--color-text);
-}
-
-html.dark .wb-menu-item.active {
-  background-color: var(--dark-accent-surface);
-  color: var(--dark-accent-text);
-}
+   （旧的自写暗色会把文字压成 secondary、hover 改色，与教师台不一致）
+   菜单项的 hover/active 统一走 --snav-* token：这些 token 引用
+   --color-primary-soft / --color-primary-text，dark.css 会重定义它们，
+   因此明暗两套自动一致，6 个工作台不再各写一份暗色覆盖。 */
 
 html.dark .wb-content {
   background-color: var(--color-bg, #111827);

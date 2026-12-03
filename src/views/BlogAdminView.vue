@@ -387,7 +387,11 @@ onMounted(async () => {
   flex-direction: column;
   gap: 2px;
   padding: 2px 8px 8px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border) transparent;
 }
+.ba-nav::-webkit-scrollbar { width: 6px; }
+.ba-nav::-webkit-scrollbar-thumb { background-color: var(--color-border); border-radius: var(--radius-full); }
 
 /* 底部恒定两枚：同一行、等宽、展开态只显示纯文字；状态靠 title / aria-label / 底色 */
 .ba-side-foot {
@@ -432,32 +436,45 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  position: relative;
   width: 100%;
   min-height: 38px;
   padding: 0 10px;
   border: none;
-  border-radius: var(--radius-sm, 8px);
+  border-radius: var(--snav-radius);
   background-color: transparent;
-  color: var(--ds-text);
+  color: var(--color-text-secondary);
   font-family: inherit;
-  font-size: var(--fs-body);
+  font-size: var(--fs-sm);
   text-align: left;
   cursor: pointer;
-  transition: background-color var(--motion-duration, 0.2s) var(--motion-ease, ease),
-    color var(--motion-duration, 0.2s) var(--motion-ease, ease);
+  transition: background-color var(--motion-duration) var(--motion-ease),
+    color var(--motion-duration) var(--motion-ease);
 }
 
-.ba-nav-item:hover { background-color: var(--color-bg-hover, #f1f5f9); }
+.ba-nav-item:hover { background-color: var(--snav-hover); }
+.ba-nav-item:hover .ba-nav-icon { color: var(--color-primary-text); }
 
 .ba-nav-item:focus-visible {
-  outline: 2px solid var(--color-primary, #3b82f6);
+  outline: 2px solid var(--color-primary);
   outline-offset: -2px;
 }
 
 .ba-nav-item.active {
-  background-color: var(--ds-primary-soft, #eff6ff);
-  color: var(--ds-primary-text);
-  font-weight: var(--font-weight-medium, 500);
+  background-color: var(--snav-active);
+  color: var(--snav-active-text);
+  font-weight: var(--font-weight-medium);
+}
+.ba-nav-item.active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: var(--snav-bar-w);
+  height: 18px;
+  border-radius: var(--radius-full);
+  background-color: var(--snav-bar);
+  transform: translateY(-50%);
 }
 
 .ba-nav-icon {
@@ -465,9 +482,12 @@ onMounted(async () => {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: 16px;
-  color: inherit;
+  width: var(--snav-icon-size);
+  height: var(--snav-icon-size);
+  color: var(--color-text-muted);
+  transition: color var(--motion-duration) var(--motion-ease);
 }
+.ba-nav-item.active .ba-nav-icon { color: var(--snav-active-text); }
 
 .ba-nav-label {
   flex: 1 1 auto;
