@@ -23,6 +23,8 @@ import BlogTrash from '@/components/blog/BlogTrash.vue'
 import BlogGallery from '@/components/blog/BlogGallery.vue'
 import BlogSettingsDialog from '@/components/blog/BlogSettingsDialog.vue'
 import { useBlogSettingsDialog } from '@/composables/useBlogSettingsDialog'
+import SidebarResizeHandle from '@/components/common/SidebarResizeHandle.vue'
+import { useSidebarResize, createMenuDrag } from '@/composables/sidebarDrag'
 
 type PageKey = 'posts' | 'gallery' | 'trash'
 
@@ -49,11 +51,21 @@ const editingId = ref<string | null>(null)
 /** 设置弹框是否打开（设置入口在侧栏底部，与云同步同一行） */
 const { showBlogSettings, openBlogSettings, closeBlogSettings } = useBlogSettingsDialog()
 
-const menuItems = computed<MenuItem[]>(() => [
-  { key: 'posts', label: '文章', icon: 'notes', count: store.counts.all },
-  { key: 'gallery', label: '图库', icon: 'image', count: store.images.length },
-  { key: 'trash', label: '回收站', icon: 'trash', count: store.counts.trash }
-])
+const menuItems = computed<MenuItem[]>(() => {
+  const all: MenuItem[] = [
+    { key: 'posts', label: '文章', icon: 'notes', count: store.counts.all },
+    { key: 'gallery', label: '图库', icon: 'image', count: store.images.length },
+    { key: 'trash', label: '回收站', icon: 'trash', count: store.counts.trash }
+  ]
+  // 顺序取 settingsStore.blogAdminMenuOrder（侧栏可直接拖动，随 workbench.json 云同步）；
+  // 顺序里出现未知 key 忽略，缺失项按原序补齐。
+  const byKey = new Map(all.map((m) => [m.key as string, m]))
+  const ordered = settingsStore.blogAdminMenuOrder
+    .map((k) => byKey.get(k))
+    .filter((m): m is MenuItem => !!m)
+  const seen = new Set(ordered.map((m) => m.key as string))
+  return [...ordered, ...all.filter((m) => !seen.has(m.key as string))]
+})
 
 /** 面板页头：大标题 + 副标题（参考稿「添加 App」页的信息结构） */
 const pageHead = computed(() => {
@@ -76,6 +88,11 @@ function selectPage(key: PageKey): void {
   // 抽屉里点菜单后自动收起，否则选中项被遮罩挡着看不到
   closeMobileMenu()
 }
+
+// ===== 侧栏拖拽：宽度可调 + 菜单可拖动排序（就地调整，随 workbench.json 云同步）=====
+const { width: sidebarWidth, setWidth: setSidebarWidth } = useSidebarResize('blog', 200)
+// 博客后台菜单是扁平三项（文章/图库/回收站），任意互换。
+const menuDrag = createMenuDrag((fromKey, toKey) => settingsStore.reorderBlogAdminMenu(fromKey, toKey))
 
 async function startNewArticle(): Promise<void> {
   const article = await store.createArticle()
@@ -138,7 +155,7 @@ onMounted(async () => {
 <template>
   <div class="ba-shell" :class="{ 'is-collapsed': sidebarCollapsed }">
     <!-- 无全局顶栏：工作台切换入口、云同步与设置全部收进左侧菜单（对齐个人工作台） -->
-    <div class="ba-body">
+    <div class="ba-body" :style="{ '--sidebar-w': sidebarWidth + 'px' }">
       <nav class="ba-sidebar" :class="{ open: mobileMenuOpen }" aria-label="博客管理功能导航">
         <!-- 侧栏顶部：工作台切换入口（原在全局顶栏） -->
         <div class="ba-side-top">
@@ -161,7 +178,7 @@ onMounted(async () => {
             data-testid="blog-collapse-sidebar"
             @click="sidebarCollapsed = !sidebarCollapsed"
           >
-            <Icon :name="sidebarCollapsed ? 'chevron-right' : 'chevron-left'" :size="14" />
+            <Icon :name="sidebarCollapsed ? 'panel-left-open' : 'panel-left-close'" :size="14" />
             <span class="ba-collapse-text">{{ sidebarCollapsed ? '展开' : '收起' }}</span>
           </button>
 
@@ -169,10 +186,19 @@ onMounted(async () => {
             v-for="item in menuItems"
             :key="item.key"
             type="button"
-            class="ba-nav-item"
-            :class="{ active: editingId === null && activePage === item.key }"
+            class="ba-nav-item sidebar-drag-item"
+            :class="{
+              active: editingId === null && activePage === item.key,
+              'is-dragging': menuDrag.isDragging(item.key),
+              'is-drop-target': menuDrag.isDropTarget(item.key)
+            }"
             :title="item.label"
             :data-testid="`blog-nav-${item.key}`"
+            draggable="true"
+            @dragstart="menuDrag.onDragStart(item.key, $event)"
+            @dragover="menuDrag.onDragOver(item.key, $event)"
+            @drop="menuDrag.onDrop(item.key, $event)"
+            @dragend="menuDrag.onDragEnd"
             @click="selectPage(item.key)"
           >
             <span class="ba-nav-icon"><Icon :name="item.icon" :size="16" /></span>
@@ -180,6 +206,14 @@ onMounted(async () => {
             <span v-if="item.count !== undefined" class="ba-nav-count">{{ item.count }}</span>
           </button>
         </div>
+
+        <!-- 侧栏右缘拖拽手柄：拖动调整宽度（折叠态/移动端隐藏） -->
+        <SidebarResizeHandle
+          v-if="!sidebarCollapsed"
+          :width="sidebarWidth"
+          class="ba-resize-handle"
+          @resize="setSidebarWidth"
+        />
 
         <!-- 侧栏底部恒定两枚：云同步 / 设置（原在顶栏右侧），同一行等宽、纯文字 -->
         <div class="ba-side-foot" data-testid="ba-side-foot">
@@ -357,15 +391,25 @@ onMounted(async () => {
 
 /* 侧栏：顶部切换入口 / 中部菜单 / 底部两枚按钮，与个人工作台 .wb-menu 同构 */
 .ba-sidebar {
-  flex: 0 0 200px;
-  width: 200px;
+  /* 宽度可拖拽：--sidebar-w 由 .ba-body 内联注入（settingsStore.sidebarWidths），缺省 200px。
+     flex 定宽视图必须同时给 flex-basis 与 width，只改 width 会被 flex-basis 顶回去。 */
+  flex: 0 0 var(--sidebar-w, 200px);
+  width: var(--sidebar-w, 200px);
+  position: relative;
   min-height: 0;
   display: flex;
   flex-direction: column;
   padding: 0;
   background-color: var(--ds-card, #ffffff);
   border-right: 1px solid var(--ds-line, #ececf0);
-  transition: width 0.2s ease;
+  /* 平滑折叠：flex-basis 与 width 同步过渡（收起态还需改 flex-basis） */
+  transition: flex-basis var(--motion-duration) var(--motion-ease),
+    width var(--motion-duration) var(--motion-ease);
+}
+
+/* 拖拽调宽期间关闭宽度过渡，否则跟手有延迟；松手后恢复 */
+.ba-sidebar:has(.sidebar-resize-handle.is-dragging) {
+  transition: none;
 }
 
 .ba-side-top { flex: none; padding: 10px 8px 2px; }
@@ -576,6 +620,9 @@ onMounted(async () => {
 
 /* ---------- 移动端：左侧抽屉（默认收起 → 页头按钮唤出 → 遮罩关闭），不再有顶部横滚标签栏 ---------- */
 @media (max-width: 768px) {
+  /* 移动端抽屉宽度固定，不允许拖拽调宽 */
+  .ba-resize-handle { display: none; }
+
   .ba-sidebar {
     position: absolute;
     left: 0;

@@ -21,6 +21,8 @@ import { useSmartStore } from '@/stores/smart'
 import { useCloudSync, type SyncStatus } from '@/composables/useCloudSync'
 import { useToast } from '@/composables/useToast'
 import { FRONTEND_PROMPTS } from '@/composables/frontendPromptsCore'
+import SidebarResizeHandle from '@/components/common/SidebarResizeHandle.vue'
+import { useSidebarResize, createMenuDrag } from '@/composables/sidebarDrag'
 
 type PageKey = 'overview' | 'platforms' | 'skills' | 'prompts' | 'workflows' | 'frontend'
 
@@ -74,6 +76,11 @@ function selectPage(key: PageKey): void {
   activePage.value = key
   closeMobileMenu()
 }
+
+// ===== 侧栏拖拽：宽度可调 + 菜单可拖动排序（就地调整，随 smart.json 云同步）=====
+const { width: sidebarWidth, setWidth: setSidebarWidth } = useSidebarResize('smart', 200)
+// 智能台菜单顺序里还夹着隐藏项，store 的 onReorderMenuByKey 会先把 key 映射回完整下标再换位。
+const menuDrag = createMenuDrag((fromKey, toKey) => store.onReorderMenuByKey(fromKey, toKey))
 
 /** 当前页对应的组件：交给 <KeepAlive> 下的单个 <component :is> 渲染。
  *  KeepAlive 只接受一个子节点，不能再并列写 v-if 分支（会编译失败）。 */
@@ -133,7 +140,7 @@ async function handleSyncNowClick(): Promise<void> {
 <template>
   <div class="sv-shell" :class="{ 'is-collapsed': sidebarCollapsed }">
     <!-- 主体：左菜单（顶部切换 / 中部导航 / 底部云同步 + 设置）+ 右内容。无全局顶栏，与个人工作台一致。 -->
-    <div class="sv-body">
+    <div class="sv-body" :style="{ '--sidebar-w': sidebarWidth + 'px' }">
       <aside class="sv-sidebar" :class="{ open: mobileMenuOpen }" aria-label="智能工作台功能导航">
         <!-- 侧栏第一项：切换其它页面，与个人 / 健康工作台同一槽位 -->
         <div class="sv-side-top">
@@ -157,7 +164,7 @@ async function handleSyncNowClick(): Promise<void> {
             data-testid="smart-collapse-sidebar"
             @click="sidebarCollapsed = !sidebarCollapsed"
           >
-            <Icon :name="sidebarCollapsed ? 'chevron-right' : 'chevron-left'" :size="14" />
+            <Icon :name="sidebarCollapsed ? 'panel-left-open' : 'panel-left-close'" :size="14" />
             <span class="sv-collapse-text">{{ sidebarCollapsed ? '展开' : '收起' }}</span>
           </button>
 
@@ -165,10 +172,19 @@ async function handleSyncNowClick(): Promise<void> {
             v-for="p in menuItems"
             :key="p.key"
             type="button"
-            class="sv-nav-item"
-            :class="{ active: activePage === p.key }"
+            class="sv-nav-item sidebar-drag-item"
+            :class="{
+              active: activePage === p.key,
+              'is-dragging': menuDrag.isDragging(p.key),
+              'is-drop-target': menuDrag.isDropTarget(p.key)
+            }"
             :title="p.label"
             :data-testid="`smart-nav-${p.key}`"
+            draggable="true"
+            @dragstart="menuDrag.onDragStart(p.key, $event)"
+            @dragover="menuDrag.onDragOver(p.key, $event)"
+            @drop="menuDrag.onDrop(p.key, $event)"
+            @dragend="menuDrag.onDragEnd"
             @click="selectPage(p.key)"
           >
             <span class="sv-nav-icon"><Icon :name="p.icon" :size="16" /></span>
@@ -176,6 +192,16 @@ async function handleSyncNowClick(): Promise<void> {
             <span v-if="p.count !== undefined" class="sv-nav-count">{{ p.count }}</span>
           </button>
         </nav>
+
+        <!-- 侧栏右缘拖拽手柄：拖动调整宽度（折叠态/移动端隐藏）。
+             挂在 aside 上而不是 .sv-nav 里 —— .sv-nav 是 overflow-y:auto 的滚动容器，
+             绝对定位子元素会随菜单滚动并被裁剪。 -->
+        <SidebarResizeHandle
+          v-if="!sidebarCollapsed"
+          :width="sidebarWidth"
+          class="sv-resize-handle"
+          @resize="setSidebarWidth"
+        />
 
         <!-- 侧栏底部恒定两枚按钮：与个人 / 健康工作台同规格（各 50%、纯文字、折叠态仅图标） -->
         <div class="sv-side-foot" data-testid="smart-side-foot">
@@ -252,14 +278,25 @@ async function handleSyncNowClick(): Promise<void> {
 }
 
 .sv-sidebar {
-  flex: 0 0 200px;
-  width: 200px;
+  /* 宽度可拖拽：--sidebar-w 由 .sv-body 内联注入（settingsStore.sidebarWidths），缺省 200px。
+     flex 定宽视图必须同时给 flex-basis 与 width，只改 width 会被 flex-basis 顶回去。 */
+  flex: 0 0 var(--sidebar-w, 200px);
+  width: var(--sidebar-w, 200px);
+  position: relative;
   display: flex;
   flex-direction: column;
   min-height: 0;
   padding: 0;
   background-color: var(--color-bg-card, #ffffff);
   border-right: 1px solid var(--color-border, #e2e8f0);
+  /* 平滑折叠：flex-basis 与 width 同步过渡（收起态还需改 flex-basis） */
+  transition: flex-basis var(--motion-duration) var(--motion-ease),
+    width var(--motion-duration) var(--motion-ease);
+}
+
+/* 拖拽调宽期间关闭宽度过渡，否则跟手有延迟；松手后恢复 */
+.sv-sidebar:has(.sidebar-resize-handle.is-dragging) {
+  transition: none;
 }
 
 /* 侧栏第一项「切换其它页面」：与个人 / 健康工作台同槽位、同触发器外观；下拉仍由组件 Teleport 到 body */
@@ -438,6 +475,9 @@ async function handleSyncNowClick(): Promise<void> {
 
 /* ---------- 移动端：与个人 / 健康工作台一致的左侧抽屉 ---------- */
 @media (max-width: 768px) {
+  /* 移动端抽屉宽度固定，不允许拖拽调宽 */
+  .sv-resize-handle { display: none; }
+
   .sv-sidebar {
     position: absolute;
     left: 0;

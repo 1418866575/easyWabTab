@@ -24,6 +24,8 @@ import { captureSnapshot } from '@/composables/useSnapshots'
 import { useSitesStore } from '@/stores/sites'
 import { useCloudSync } from '@/composables/useCloudSync'
 import type { SyncStatus } from '@/composables/useCloudSync'
+import SidebarResizeHandle from '@/components/common/SidebarResizeHandle.vue'
+import { useSidebarResize, createMenuDrag } from '@/composables/sidebarDrag'
 
 // ===== 面板懒加载 =====
 // 改造前：12 个面板 + 全局搜索浮层 + 设置弹窗全部静态 import，任一时刻只显示其中一个（v-else-if），
@@ -231,6 +233,20 @@ function toggleSidebar(): void {
   settingsStore.setWorkbenchSidebarCollapsed(!sidebarCollapsed.value)
 }
 
+// ===== 侧栏拖拽：宽度可调 + 菜单可拖动排序（就地调整，随 workbench.json 云同步）=====
+const { width: sidebarWidth, setWidth: setSidebarWidth } = useSidebarResize('workbench', 200)
+// 侧栏按「日常/专注/资产」分组渲染，分组由 key 归类决定、与顺序无关。
+// 因此跨分组拖动即使改了底层顺序，视觉位置也不会变（看起来像没生效）——
+// 这里限定只能在同一分组内重排，与教师工作台的 group 边界规则一致。
+function groupOfMenuKey(key: string): string {
+  const hit = MENU_GROUP_DEFS.find(g => (g.keys as readonly string[]).includes(key))
+  return hit ? hit.label : '其它'
+}
+const menuDrag = createMenuDrag((fromKey, toKey) => {
+  if (groupOfMenuKey(fromKey) !== groupOfMenuKey(toKey)) return
+  settingsStore.reorderWorkbenchMenu(fromKey, toKey)
+})
+
 // ===== 全局搜索（侧栏顶部搜索框 / Alt+K 打开）=====
 const spotlightOpen = ref(false)
 const showSettingsDialog = ref(false)
@@ -370,7 +386,7 @@ async function handleSyncNowClick(): Promise<void> {
 <template>
   <div class="wb-shell wb-scope">
     <!-- 主体：左 = 全量菜单（页面切换 / 搜索 / 分组导航 / 底部两枚按钮），右 = 内容区。无全局顶栏。 -->
-    <div class="wb-body">
+    <div class="wb-body" :style="{ '--sidebar-w': sidebarWidth + 'px' }">
       <nav ref="menuNavRef" class="wb-menu" :class="{ collapsed: sidebarCollapsed, open: mobileMenuOpen }">
         <div class="wb-side-top">
           <!-- 侧栏第一项：切换其它页面。与销售记账左上角同款 WorkbenchSwitcher，
@@ -404,17 +420,26 @@ async function handleSyncNowClick(): Promise<void> {
                 :aria-label="sidebarCollapsed ? '展开侧栏' : '收起侧栏'"
                 @click="toggleSidebar"
               >
-                <Icon :name="sidebarCollapsed ? 'chevron-right' : 'chevron-left'" :size="14" />
+                <Icon :name="sidebarCollapsed ? 'panel-left-open' : 'panel-left-close'" :size="14" />
               </button>
             </div>
             <button
               v-for="item in group.items"
               :key="item.key"
-              class="wb-menu-item"
-              :class="{ active: activeSection === item.key }"
+              class="wb-menu-item sidebar-drag-item"
+              :class="{
+                active: activeSection === item.key,
+                'is-dragging': menuDrag.isDragging(item.key),
+                'is-drop-target': menuDrag.isDropTarget(item.key)
+              }"
               :title="item.label"
               :aria-label="item.label"
               :data-testid="`wb-menu-${item.key}`"
+              :draggable="item.key !== 'home'"
+              @dragstart="item.key !== 'home' && menuDrag.onDragStart(item.key, $event)"
+              @dragover="item.key !== 'home' && menuDrag.onDragOver(item.key, $event)"
+              @drop="item.key !== 'home' && menuDrag.onDrop(item.key, $event)"
+              @dragend="menuDrag.onDragEnd"
               @mouseenter="prefetchPanel(item.key)"
               @click="navigateTo(item.key)"
             >
@@ -423,6 +448,14 @@ async function handleSyncNowClick(): Promise<void> {
             </button>
           </template>
         </div>
+
+        <!-- 侧栏右缘拖拽手柄：拖动调整宽度（折叠态/移动端隐藏） -->
+        <SidebarResizeHandle
+          v-if="!sidebarCollapsed"
+          :width="sidebarWidth"
+          class="wb-resize-handle"
+          @resize="setSidebarWidth"
+        />
 
         <!-- 侧栏底部恒定两枚按钮，同一行各占一半，只显示「云同步」「设置」纯文字。
              图标仅在 60px 折叠态出现（那时文字放不下），状态靠 title / aria-label / 底色表达。 -->
@@ -546,15 +579,23 @@ async function handleSyncNowClick(): Promise<void> {
 }
 
 .wb-menu {
-  width: var(--wb-sidebar-w);
+  /* 平滑折叠：宽度用统一动效 token，展开/收起不再瞬间跳变 */
+  transition: width var(--motion-duration) var(--motion-ease);
+  /* 宽度可拖拽：--sidebar-w 由 .wb-body 内联注入（settingsStore.sidebarWidths），缺省 200px */
+  width: var(--sidebar-w, var(--wb-sidebar-w));
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
   min-height: 0;
+  position: relative;
   padding: 0;
   background-color: var(--color-bg-card, #ffffff);
   border-right: 1px solid var(--color-border, #e2e8f0);
-  transition: width 0.2s ease;
+}
+
+/* 拖拽调宽期间关闭宽度过渡，否则跟手有延迟；松手后恢复 */
+.wb-menu:has(.sidebar-resize-handle.is-dragging) {
+  transition: none;
 }
 
 /* 顶部：第一项是「切换其它页面」，紧随其下是搜索框（无品牌区）。
@@ -805,6 +846,9 @@ html.dark .wb-content {
 @media (max-width: 768px) {
   .wb-content { overflow-y: auto; }
   .wb-content > * { flex: none; }
+
+  /* 移动端抽屉宽度固定，不允许拖拽调宽（手柄不渲染即可，这里再兜一层） */
+  .wb-resize-handle { display: none; }
 
   /* 原型：移动端不退回底部 Tab Bar，改由页头按钮唤出左侧抽屉，
      抽屉里仍是搜索框 + 12 项分组菜单 + 底部两枚按钮。 */

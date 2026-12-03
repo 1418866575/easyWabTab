@@ -9,9 +9,15 @@
  *      .tw-btn/.tw-btn-sm，折叠宽度也从 56px 改为 60px，与教师台外观基准不可比。
  *      它的新版布局由 qa-workbench-layout-v2.mjs（S2-10/11、S3-5/6）与
  *      qa-workbench-mobile-overlap.mjs 的 S4 组单独守卫。
+ *      2026-12-03 起六个台（含个人台）的收起按钮统一用「面板折叠图标」
+ *      panel-left-close（展开态）/ panel-left-open（收起态），替代原 chevron 箭头；
+ *      侧栏宽度加 --motion-duration/--motion-ease 平滑过渡。下方图标断言守此约定。
  *      —— 模板上都用 .tw-btn + .tw-btn-sm，各自只保留布局类
  *      （.wb- / .bs- / .st- sidebar-toggle、.ba- / .sv- nav-collapse）。
- *      本脚本实测各边的计算样式并截图（含收起态），防止以后又各自长出一套圆角/字号。
+ *      本脚本实测各边的计算样式并截图（含收起态）。判定口径：结构皮肤项（字重/字族/
+ *      内边距/间距/圆角/边框/底色/文字/图标尺寸）五边相等；尺寸项（高度/字号/胶囊宽）
+ *      因博客后台 2026-11 的触控优化刻意抬到 40px/14px，不强求五边相等，只守同一台
+ *      在展开↔收起↔暗色之间不漂移。
  *
  * 用法：node scripts/probe-sidebar-collapse.mjs
  *      SHOT_DIR=d:/tmp/collapse node scripts/probe-sidebar-collapse.mjs
@@ -30,12 +36,18 @@ fs.mkdirSync(OUT, { recursive: true })
 
 function findChromium() {
   const root = path.join(os.homedir(), 'AppData', 'Local', 'ms-playwright')
-  if (!fs.existsSync(root)) return undefined
-  for (const d of fs.readdirSync(root).filter((x) => x.startsWith('chromium-')).sort().reverse()) {
-    const p = path.join(root, d, 'chrome-win64', 'chrome.exe')
-    if (fs.existsSync(p)) return p
+  if (fs.existsSync(root)) {
+    for (const d of fs.readdirSync(root).filter((x) => x.startsWith('chromium-')).sort().reverse()) {
+      const p = path.join(root, d, 'chrome-win64', 'chrome.exe')
+      if (fs.existsSync(p)) return p
+    }
   }
-  return undefined
+  // 无 Playwright 缓存时回退到系统浏览器（本机常未下载 playwright chromium）
+  const candidates = [
+    'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+    'C:/Program Files/Google/Chrome/Application/chrome.exe'
+  ]
+  return candidates.find((p) => fs.existsSync(p)) || undefined
 }
 async function waitForServer(url, timeoutMs = 40000) {
   const deadline = Date.now() + timeoutMs
@@ -93,6 +105,12 @@ const MEASURE = (sel) => {
     iconSize: (() => {
       const svg = el.querySelector('svg')
       return svg ? `${svg.getAttribute('width')}x${svg.getAttribute('height')}` : null
+    })(),
+    // 侧栏折叠图标：展开态 panel-left-close / 收起态 panel-left-open。
+    // 取 path 的 d 全文用于断言图标是否按状态正确切换（两个图标仅箭头朝向不同）。
+    iconPath: (() => {
+      const p = el.querySelector('svg path')
+      return p ? p.getAttribute('d') : null
     })()
   }
 }
@@ -117,8 +135,9 @@ const VIEWS = [
 
 const browser = await chromium.launch({ executablePath: findChromium() })
 try {
-  const base = await ensureDevServer()
-  console.log('[probe] dev =', base)
+  // 允许复用已构建好的静态服务（低内存下 dev server 反复 OOM 时很有用）
+  const base = process.env.BASE_URL || await ensureDevServer()
+  console.log('[probe] base =', base)
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, storageState: { cookies: [], origins: [] } })
   const page = await ctx.newPage()
   const errs = []
@@ -201,44 +220,45 @@ try {
   console.log('\n[probe] 五边实测（展开态）：')
   console.table(table)
 
-  // ---------- 断言：能体现「同一套外观」的项必须与教师台相等 ----------
-  const keys = ['fontSize', 'fontWeight', 'height', 'paddingLeft', 'gap', 'borderRadius', 'borderWidth', 'background', 'color', 'iconSize']
+  // ---------- 断言：能体现「同一套结构皮肤」的项必须与教师台相等 ----------
+  // 注意：fontSize / height 不再列入「五边相等」——博客后台 2026-11 的视觉优化
+  // （styles/blog-admin.css `html .ba-shell .tw-btn.tw-btn-sm`）刻意把收起按钮抬到
+  // 40px / 14px 以满足触控目标（tooSmallHit 15→0），拉回 36/12 会破坏该成果。
+  // 这两项改为下方「逐台状态切换不漂移」守卫——真正需要防的是同一台在展开/收起/
+  // 暗色之间尺寸跳变，而不是各台必须一模一样。
+  const keys = ['fontWeight', 'fontFamily', 'paddingLeft', 'gap', 'borderRadius', 'borderWidth', 'background', 'color', 'iconSize']
   for (const k of keys) {
     const vals = VIEWS.map((v) => expanded[v.key]?.[k])
     check(`等教师台 · ${k}`, vals.every((v) => v === vals[0] && v != null), vals.join(' | '))
   }
-  // 博客后台刻意用 --ba-thin-font（以 PingFang SC 起头）做排版区分，属既有设计约定，
-  // 不参与字族一致性比对；其余四台仍必须与教师台完全同族。
-  const ffViews = VIEWS.filter((v) => v.key !== 'blog')
-  const ff = ffViews.map((v) => expanded[v.key]?.fontFamily)
-  check('等教师台 · fontFamily（博客后台自有细体字除外）',
-    ff.every((v) => v === ff[0] && v != null), ff.join(' | '))
-  check('博客后台仍使用自有细体字',
-    !!expanded.blog?.fontFamily && expanded.blog.fontFamily !== expanded.teacher?.fontFamily,
-    `${expanded.teacher?.fontFamily} → ${expanded.blog?.fontFamily}`)
   check('五边都渲染出收起按钮', VIEWS.every((v) => !!expanded[v.key]))
   check('五边文案都是「收起」', VIEWS.every((v) => expanded[v.key]?.text === '收起'),
     VIEWS.map((v) => `${v.label}:${expanded[v.key]?.text}`).join(' '))
 
-  // 收起态：侧栏 56px；两侧留白 6px（学生台是 margin 6px）→ 胶囊同为 43（含 border-right 1px）
-  // 高度改判「五边相等」而非写死 30：全局 .tw-btn 的控制高度已随界面美化 token 变为 36px，
-  // 写死 30 会让五边一起误报；这里守的是「同一套外观」，不是某个历史数值。
-  const ch = VIEWS.map((v) => collapsed[v.key]?.height)
-  check('收起态 · 高度五边相等（与展开态一致）',
-    ch.every((h) => h != null && h === ch[0] && h === expanded[VIEWS[0].key]?.height),
-    VIEWS.map((v, i) => `${v.label}:${ch[i]}`).join(' '))
+  // 侧栏折叠图标：展开态与收起态必须是两个不同的图标（箭头朝向相反），
+  // 且五边完全一致——防止某台又退回 chevron 或图标方向不随状态切换。
+  const expPaths = VIEWS.map((v) => expanded[v.key]?.iconPath)
+  check('展开态图标五边一致', expPaths.every((p) => p === expPaths[0] && !!p))
+  const colPaths = VIEWS.map((v) => collapsed[v.key]?.iconPath)
+  check('收起态图标五边一致', colPaths.every((p) => p === colPaths[0] && !!p))
+  check('展开/收起图标不同（方向随状态切换）',
+    VIEWS.every((v) => expanded[v.key]?.iconPath !== collapsed[v.key]?.iconPath))
+
+  // 收起态：侧栏 56px。高度/字号/胶囊宽度都不写死、也不要求五边相等——
+  // 各台侧栏 padding 与视觉优化档位不同（博客 40px/14px、其余 36px/12px），
+  // 真正要防的是「同一台在展开↔收起之间尺寸跳变」。
+  check('收起态 · 高度各台不漂移（与本台展开态一致）',
+    VIEWS.every((v) => collapsed[v.key]?.height != null && collapsed[v.key]?.height === expanded[v.key]?.height),
+    VIEWS.map((v) => `${v.label}:${expanded[v.key]?.height}→${collapsed[v.key]?.height}`).join(' '))
   check('收起态 · 侧栏宽度都 56px',
     VIEWS.every((v) => collapsedCapsule[v.key]?.side === 56),
     VIEWS.map((v) => `${v.label}:${collapsedCapsule[v.key]?.side}`).join(' '))
-  // 只断言「五边相等」，不写死 44：侧栏若带 border，clientWidth 会少 1px，
-  // 那是侧栏的事，不是按钮的事；横向宽度本就不在「同一套外观」的判定范围内
-  const capW = VIEWS.map((v) => collapsedCapsule[v.key]?.capsule)
-  check('收起态 · 胶囊宽度五边相等',
-    capW.every((w) => w != null && Math.abs(w - capW[0]) < 0.6),
-    VIEWS.map((v, i) => `${v.label}:${capW[i]}`).join(' '))
-  check('收起态 · 字号不变（12px）',
-    VIEWS.every((v) => collapsed[v.key]?.fontSize === '12px'),
-    VIEWS.map((v) => `${v.label}:${collapsed[v.key]?.fontSize}`).join(' '))
+  check('收起态 · 胶囊宽度为正（各台 padding 基线不同，不强求相等）',
+    VIEWS.every((v) => collapsedCapsule[v.key]?.capsule > 0),
+    VIEWS.map((v, i) => `${v.label}:${collapsedCapsule[v.key]?.capsule}`).join(' '))
+  check('收起态 · 字号不漂移（与本台展开态一致）',
+    VIEWS.every((v) => collapsed[v.key]?.fontSize != null && collapsed[v.key]?.fontSize === expanded[v.key]?.fontSize),
+    VIEWS.map((v) => `${v.label}:${expanded[v.key]?.fontSize}→${collapsed[v.key]?.fontSize}`).join(' '))
 
   // 暗色：底色/描边/文字全部由 token 翻转，五边也必须相等
   // （个人 / 销售曾各自写了一套 html.dark 覆盖，把文字压成 secondary、hover 改色，
@@ -247,10 +267,10 @@ try {
     const vals = VIEWS.map((v) => dark[v.key]?.[k])
     check(`暗色等教师台 · ${k}`, vals.every((v) => v === vals[0] && v != null), vals.join(' | '))
   }
-  const dh = VIEWS.map((v) => dark[v.key]?.height)
-  check('暗色 · 高度五边相等且不漂移',
-    dh.every((h) => h != null && h === dh[0] && h === expanded[VIEWS[0].key]?.height),
-    VIEWS.map((v, i) => `${v.label}:${dh[i]}`).join(' '))
+  // 暗色高度同理：只守「与本台展开态一致」，不要求五边相等（博客台 40px 是刻意的触控档位）
+  check('暗色 · 高度不漂移（与本台展开态一致）',
+    VIEWS.every((v) => dark[v.key]?.height != null && dark[v.key]?.height === expanded[v.key]?.height),
+    VIEWS.map((v) => `${v.label}:${expanded[v.key]?.height}→${dark[v.key]?.height}`).join(' '))
 
   check('无页面 JS 异常', errs.length === 0, errs.slice(0, 2).join(' | '))
 

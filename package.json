@@ -44,6 +44,7 @@
     "test:blog-code-copy": "node --experimental-strip-types scripts/test-blog-code-copy.ts",
     "test:books": "node --experimental-strip-types scripts/test-books-core.ts",
     "test:menu": "node --experimental-strip-types scripts/test-workbench-menu-core.ts",
+    "test:menu-reorder": "node --experimental-strip-types scripts/test-menu-reorder.ts",
     "test:messages": "node --experimental-strip-types scripts/test-message-board-core.ts",
     "test:spotlight": "node --experimental-strip-types scripts/test-spotlight-core.ts",
     "test:snapshot": "node --experimental-strip-types scripts/test-snapshot-core.ts",

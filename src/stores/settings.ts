@@ -22,6 +22,9 @@ import {
   isPanelViewModeKey
 } from '@/composables/viewModeCore'
 import type { PanelViewMode, PanelViewModeKey, PanelViewModeMap } from '@/composables/viewModeCore'
+import { BIZ_SECTIONS } from '@/composables/businessSpotlightCore'
+import { BLOG_ADMIN_MENU_DEFAULT_ORDER, normalizeBlogAdminMenu } from '@/composables/blogAdminMenuCore'
+import { reorderKey, reorderKeyLockFirst } from '@/composables/menuReorderCore'
 
 // ========================================
 // 类型
@@ -203,6 +206,35 @@ const cloneDefaults = (): Record<DialogId, DialogSizeSetting> => {
 }
 
 /**
+ * 侧栏宽度归一（幂等）：仅采纳有限数值并钳到 [160,360]px；
+ * 非法/缺失键丢弃，非对象入参 → {}（各视图回退自身默认宽）。
+ */
+function normalizeSidebarWidths(raw: unknown): Record<string, number> {
+  if (!raw || typeof raw !== 'object') return {}
+  const out: Record<string, number> = {}
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof key !== 'string' || key === '') continue
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      out[key] = Math.max(160, Math.min(360, Math.round(value)))
+    }
+  }
+  return out
+}
+
+/** 菜单顺序归一（幂等）：仅保留白名单内的合法键、去重、缺失键按默认序补全。 */
+function normalizeMenuOrder(raw: unknown, defaults: readonly string[]): string[] {
+  const valid = new Set(defaults)
+  const out: string[] = []
+  if (Array.isArray(raw)) {
+    for (const key of raw) {
+      if (typeof key === 'string' && valid.has(key) && !out.includes(key)) out.push(key)
+    }
+  }
+  for (const key of defaults) if (!out.includes(key)) out.push(key)
+  return out
+}
+
+/**
  * 主页卡片布局归一（幂等）：仅采纳数值合法字段（w/h/o 各自 clamp）；
  * 非法/缺失字段丢弃，全空条目剔除，非对象入参 → {}（全部回退组件内置默认布局）。
  */
@@ -234,6 +266,9 @@ function parseSettingsData(raw: unknown): AppSettingsData {
     healthMenuOrder: [],
     healthMenuLabels: {},
     healthMenuVisibility: {},
+    sidebarWidths: {},
+    businessMenuOrder: BIZ_SECTIONS.map(s => s.key),
+    blogAdminMenuOrder: [...BLOG_ADMIN_MENU_DEFAULT_ORDER],
     desktopNotifyEnabled: false,
     countdownPopupEnabled: true, // 倒计时弹框默认开启（保持既有行为）
     // ===== 工作台水印（默认关闭 + 空文案，由管理员自定义）=====
@@ -291,6 +326,10 @@ function parseSettingsData(raw: unknown): AppSettingsData {
   out.healthMenuOrder = healthMenu.order
   out.healthMenuLabels = healthMenu.labels
   out.healthMenuVisibility = healthMenu.visibility
+  // 侧栏拖拽：宽度 + 销售/博客后台菜单顺序（非法/缺失回退默认）
+  out.sidebarWidths = normalizeSidebarWidths(data.sidebarWidths)
+  out.businessMenuOrder = normalizeMenuOrder(data.businessMenuOrder, BIZ_SECTIONS.map(s => s.key))
+  out.blogAdminMenuOrder = normalizeBlogAdminMenu(data.blogAdminMenuOrder)
   // 导航筛选栏展开态：仅采纳布尔；非法/缺失回退默认（收起）
   if (typeof data.navFiltersExpanded === 'boolean') {
     out.navFiltersExpanded = data.navFiltersExpanded
@@ -536,6 +575,10 @@ export const useAppSettingsStore = defineStore('app-settings', () => {
   // 滚动条显示模式（全局外观开关）：auto = 浏览器默认；ghost = 隐形但保留槽位/拖动，悬停或聚焦时显形；
   // hidden = 常隐（槽位一并移除）。由 applySettings 写到 <html data-scrollbar="…"> 驱动 CSS
   const scrollbarMode = ref<'auto' | 'ghost' | 'hidden'>('auto')
+  // 侧栏拖拽：宽度 + 菜单顺序（就地调整，随 workbench.json 云同步）
+  const sidebarWidths = ref<Record<string, number>>({})
+  const businessMenuOrder = ref<string[]>(BIZ_SECTIONS.map(s => s.key))
+  const blogAdminMenuOrder = ref<string[]>([...BLOG_ADMIN_MENU_DEFAULT_ORDER])
 
   // 页面命名与可见性（工作台/销售记账/学生工作台/教师工作台）
   // 工作台默认「关闭」：需用户在「设置 → 个性化 → 导航开关」主动打开后，导航站按钮与其设置页才显示
@@ -665,6 +708,10 @@ export const useAppSettingsStore = defineStore('app-settings', () => {
       viewMode: viewMode.value,
       navSortMode: navSortMode.value,
       scrollbarMode: scrollbarMode.value,
+      // 侧栏拖拽：宽度 + 销售/博客后台菜单顺序（随 workbench.json 云同步）
+      sidebarWidths: toRaw(sidebarWidths.value),
+      businessMenuOrder: toRaw(businessMenuOrder.value),
+      blogAdminMenuOrder: toRaw(blogAdminMenuOrder.value),
       workbenchPageName: workbenchPageName.value,
       workbenchPageVisible: workbenchPageVisible.value,
       businessPageName: businessPageName.value,
@@ -898,6 +945,10 @@ export const useAppSettingsStore = defineStore('app-settings', () => {
       healthMenuOrder.value = hm.order
       healthMenuLabels.value = hm.labels
       healthMenuVisibility.value = hm.visibility
+      // 侧栏拖拽（IDB 直读路径同样要归一化，云拉取后本函数会重跑）
+      sidebarWidths.value = normalizeSidebarWidths(effective.sidebarWidths)
+      businessMenuOrder.value = normalizeMenuOrder(effective.businessMenuOrder, BIZ_SECTIONS.map(s => s.key))
+      blogAdminMenuOrder.value = normalizeBlogAdminMenu(effective.blogAdminMenuOrder)
       blogAdminPageName.value = typeof effective.blogAdminPageName === 'string' ? effective.blogAdminPageName.trim() : ''
       blogAdminPageVisible.value = effective.blogAdminPageVisible !== false
       blogAdminPageIcon.value = typeof effective.blogAdminPageIcon === 'string' ? effective.blogAdminPageIcon : ''
@@ -1178,6 +1229,57 @@ export const useAppSettingsStore = defineStore('app-settings', () => {
     workbenchMenuVisibility.value = {}
     persist()
     return { ok: true, reason: 'ok' as const }
+  }
+
+  // ========================================
+  // 侧栏拖拽：宽度 + 销售/博客后台菜单顺序（就地调整，随 workbench.json 云同步）
+  // ========================================
+  /** 设置某工作台侧栏宽度（px，clamp 160–360）；传 null 回退默认宽。 */
+  function setSidebarWidth(key: string, width: number | null): void {
+    const next = { ...sidebarWidths.value }
+    if (width === null || !Number.isFinite(width)) {
+      delete next[key]
+    } else {
+      next[key] = Math.max(160, Math.min(360, Math.round(width)))
+    }
+    sidebarWidths.value = next
+    persist()
+  }
+
+  /** 销售记账菜单拖动到指定位置（from/to 均为 section key）。 */
+  function reorderBusinessMenu(fromKey: string, toKey: string): void {
+    const next = reorderKey(businessMenuOrder.value, fromKey, toKey)
+    if (next.some((k, i) => k !== businessMenuOrder.value[i])) {
+      businessMenuOrder.value = next
+      persist()
+    }
+  }
+
+  /** 博客后台菜单拖动到指定位置（from/to 均为 posts/gallery/trash）。 */
+  function reorderBlogAdminMenu(fromKey: string, toKey: string): void {
+    const next = reorderKey(blogAdminMenuOrder.value, fromKey, toKey)
+    if (next.some((k, i) => k !== blogAdminMenuOrder.value[i])) {
+      blogAdminMenuOrder.value = next
+      persist()
+    }
+  }
+
+  /** 个人工作台菜单拖动到指定位置（home 恒锁定 index 0）。 */
+  function reorderWorkbenchMenu(fromKey: string, toKey: string): void {
+    const next = reorderKeyLockFirst(workbenchMenuOrder.value, fromKey, toKey, 'home')
+    if (next.some((k, i) => k !== workbenchMenuOrder.value[i])) {
+      workbenchMenuOrder.value = next
+      persist()
+    }
+  }
+
+  /** 健康工作台菜单拖动到指定位置。 */
+  function reorderHealthMenu(fromKey: string, toKey: string): void {
+    const next = reorderKey(healthMenuOrder.value, fromKey, toKey)
+    if (next.some((k, i) => k !== healthMenuOrder.value[i])) {
+      healthMenuOrder.value = next
+      persist()
+    }
   }
 
   // ========================================
@@ -1689,6 +1791,9 @@ export const useAppSettingsStore = defineStore('app-settings', () => {
     viewMode,
     navSortMode,
     scrollbarMode,
+    sidebarWidths,
+    businessMenuOrder,
+    blogAdminMenuOrder,
     workbenchPageName,
     workbenchPageVisible,
     businessPageName,
@@ -1872,6 +1977,11 @@ export const useAppSettingsStore = defineStore('app-settings', () => {
     resetDefaults,
     moveWorkbenchMenuItem,
     renameWorkbenchMenuItem,
-    resetWorkbenchMenu
+    resetWorkbenchMenu,
+    setSidebarWidth,
+    reorderBusinessMenu,
+    reorderBlogAdminMenu,
+    reorderWorkbenchMenu,
+    reorderHealthMenu
   }
 })

@@ -381,6 +381,26 @@ node scripts/check-style-tokens.mjs --update-baseline   # 治理一处后收紧�
 > 学生台侧栏没有横向内边距（菜单项通栏），故用 `margin: 0 8px 4px`、收起态 6px 做内缩等效。
 > 守卫：`scripts/probe-sidebar-collapse.mjs`（22 断言，含展开/收起/暗色三态与截图）。
 
+#### 侧栏拖拽调宽 + 菜单拖动排序（7 工作台统一，2026-12 新增）
+
+**就地调整，不进设置弹窗**：拖动侧栏右缘改宽度、拖动菜单项改顺序，均直接写回 settings store（随 `workbench.json` 云同步）。
+
+| 项 | 规定 |
+| --- | --- |
+| 宽度来源 | 视图根元素内联 `:style="{ '--sidebar-w': sidebarWidth + 'px' }"`；侧栏 CSS 写 `width: var(--sidebar-w, <各页默认宽>)`，flex 定宽的（智能 / 博客 / 教师）**必须同时写** `flex: 0 0 var(--sidebar-w, 200px)`，只改 width 会被 flex-basis 顶回去 |
+| 默认宽 | 个人 / 销售 / 健康 / 智能 / 博客 / 教师 `200px`，学生 `180px`。**默认值不得变动**——`qa-blog-admin-mobile.mjs` / `qa-health-view-mobile.mjs` 断言侧栏宽 180–220px |
+| 取值域 | `SIDEBAR_WIDTH_MIN=160` / `SIDEBAR_WIDTH_MAX=360`，取整后存 `settings.sidebarWidths[slug]`；拖到极值实测正好 160 / 360 |
+| 手柄 | `SidebarResizeHandle.vue`：`position:absolute; right:0; top:0; bottom:0; width:6px; cursor:col-resize; z-index:5`，`::after` 2px 高亮线 hover/拖拽时变 `--color-primary` |
+| 手柄挂点 | 挂**侧栏根元素**，**不要**挂带 `overflow-y:auto` 的滚动容器（`.wb-side-nav` / `.sv-nav` / `.ba-nav` / `.st-menu-list`）——绝对定位子元素会随菜单滚动并被裁剪。教师台侧栏是 `position:sticky` 且自身 overflow，手柄改挂 `.tv-body`，用 `.tv-body .tv-resize-handle { right:auto; left:calc(var(--sidebar-w,200px) - 6px) }` 贴右缘（多带一层提高特异性，压过组件 scoped 的 `right:0`） |
+| 拖拽手感 | 侧栏加 `:has(.sidebar-resize-handle.is-dragging){ transition:none }`，否则 220ms 过渡会让拖拽拖泥带水、不跟手 |
+| 折叠 / 移动端 | 手柄 `v-if="!sidebarCollapsed"`（健康台无折叠态，常显）；`@media (max-width:768px)` 内 `display:none`（学生台移动端变底部横排 Tab、教师台变底部横滚，均不允许调宽） |
+| 菜单拖动 | 菜单项加 `.sidebar-drag-item`（全局定义 `cursor:grab` / `.is-dragging{opacity:.45}` / `.is-drop-target{box-shadow:inset 0 2px 0 0 var(--color-primary)}`）+ `draggable="true"` + dragstart/dragover/drop/dragend，逻辑经 `src/composables/sidebarDrag.ts` 的 `createMenuDrag()` |
+| 顺序写入 | 一律经 `menuReorderCore`（`reorderKey` / `reorderIndex` / `reorderKeyLockFirst`，纯函数、不改入参）→ 各自 store action → `persist()`。**组件禁止内联 splice 重排** |
+| 锁定项 | 个人台 / 学生台 `home` 恒 index 0：`draggable` 用 `:draggable="item.key !== 'home'"`，store 侧再走 `reorderKeyLockFirst(..., 'home')` 双保险 |
+| 分组边界 | 个人台按 `MENU_GROUP_DEFS` 分三段渲染、教师台按 group 分段，**跨组拖动无效**（分组由 key 归类决定、与顺序无关，跨组重排视觉不变）：个人台在 `createMenuDrag` 回调里比对 group 后 return；教师台在 `teacher.reorderMenuItem` 里比对 `TEACHER_MENU_GROUP_OF` 后 return |
+| 隐藏项 | 智能台顺序数组里夹着隐藏项，拖动必须先把可见 key 映射回全量下标（`smart.onReorderMenuByKey`），直接用可视下标会错位 |
+| 测试 | `npm run test:menu-reorder`（12 项纯函数）；浏览器侧用合成 `DragEvent` + `DataTransfer` 派发（Playwright `dragTo` 在部分页面会卡在 hover 稳定等待而超时） |
+
 #### 云同步 / 设置按钮（跨视图唯一胶囊皮肤，2026-11 新增）
 
 **唯一皮肤类**：`src/style.css` 的 `.ui-btn--pill`。基准 = 智能工作台 `SmartView.vue` 顶栏 `.sv-btn`；8 个视图 + 2 个云同步组件全部叠加该类，**只叠加、不改名**。

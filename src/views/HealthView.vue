@@ -14,6 +14,8 @@ import type { HealthModule } from '@/types'
 import { useWorkbenchHealthStore } from '@/stores/workbenchHealth'
 import { useCountdownsStore } from '@/stores/countdowns'
 import { useAppSettingsStore } from '@/stores/settings'
+import SidebarResizeHandle from '@/components/common/SidebarResizeHandle.vue'
+import { useSidebarResize, createMenuDrag } from '@/composables/sidebarDrag'
 import {
   HEALTH_MENU_KEYS,
   HEALTH_MENU_DEFAULT_LABELS,
@@ -143,6 +145,11 @@ const activeTab = ref<HealthViewTab>(
 const current = computed(() => MENU.value.find((m) => m.key === activeTab.value) ?? MENU.value[0])
 const activePanel = computed<Component>(() => current.value.panel)
 
+// ===== 侧栏拖拽：宽度可调 + 菜单可拖动排序（就地调整，随 workbench.json 云同步）=====
+const { width: sidebarWidth, setWidth: setSidebarWidth } = useSidebarResize('health', 200)
+// 健康菜单是扁平列表（7 项），任意两项可互换；顺序与设置弹窗里的上移/下移共用同一份数据。
+const menuDrag = createMenuDrag((fromKey, toKey) => settings.reorderHealthMenu(fromKey, toKey))
+
 function setTab(tab: HealthViewTab): void {
   activeTab.value = tab
   // 每次切模块记一次点击，供「我的使用 → 最常使用的健康模块」排行（仅本机）
@@ -166,7 +173,7 @@ onMounted(async () => {
 
 <template>
   <div class="wb-shell wb-scope">
-    <div class="wb-body">
+    <div class="wb-body" :style="{ '--sidebar-w': sidebarWidth + 'px' }">
       <nav class="wb-menu" :class="{ open: mobileMenuOpen }" aria-label="健康指标导航">
         <div class="wb-side-top">
           <div class="wb-side-switch">
@@ -179,11 +186,20 @@ onMounted(async () => {
             v-for="item in MENU"
             :key="item.key"
             type="button"
-            class="wb-menu-item"
-            :class="{ active: activeTab === item.key }"
+            class="wb-menu-item sidebar-drag-item"
+            :class="{
+              active: activeTab === item.key,
+              'is-dragging': menuDrag.isDragging(item.key),
+              'is-drop-target': menuDrag.isDropTarget(item.key)
+            }"
             :title="item.label"
             :aria-label="item.label"
             :data-testid="`hv-menu-${item.key}`"
+            draggable="true"
+            @dragstart="menuDrag.onDragStart(item.key, $event)"
+            @dragover="menuDrag.onDragOver(item.key, $event)"
+            @drop="menuDrag.onDrop(item.key, $event)"
+            @dragend="menuDrag.onDragEnd"
             @click="setTab(item.key)"
           >
             <span class="wb-menu-icon"><Icon :name="item.icon" /></span>
@@ -201,6 +217,13 @@ onMounted(async () => {
             <span class="wb-menu-label">回收站{{ trashedCount ? `（${trashedCount}）` : '' }}</span>
           </button>
         </div>
+
+        <!-- 侧栏右缘拖拽手柄：拖动调整宽度（移动端隐藏；健康台无桌面折叠态） -->
+        <SidebarResizeHandle
+          :width="sidebarWidth"
+          class="hv-resize-handle"
+          @resize="setSidebarWidth"
+        />
 
         <div class="wb-side-foot" data-testid="hv-side-foot">
           <button
@@ -278,11 +301,13 @@ onMounted(async () => {
 }
 .wb-body { flex: 1; display: flex; min-height: 0; position: relative; }
 .wb-menu {
-  width: var(--wb-sidebar-w);
+  /* 宽度可拖拽：--sidebar-w 由 .wb-body 内联注入（settingsStore.sidebarWidths），缺省 200px */
+  width: var(--sidebar-w, var(--wb-sidebar-w));
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
   min-height: 0;
+  position: relative;
   background-color: var(--color-bg-card, #ffffff);
   border-right: 1px solid var(--color-border, #e2e8f0);
 }
@@ -370,6 +395,9 @@ onMounted(async () => {
 @media (max-width: 768px) {
   .wb-content { overflow-y: auto; }
   .wb-content > * { flex: none; }
+
+  /* 移动端抽屉宽度固定，不允许拖拽调宽 */
+  .hv-resize-handle { display: none; }
 
   .wb-menu {
     position: absolute;

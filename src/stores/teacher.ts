@@ -36,8 +36,10 @@ import {
   moveTeacherMenuItem,
   normalizeTeacherMenu,
   renameTeacherMenuLabel,
-  resolveTeacherMenuItems
+  resolveTeacherMenuItems,
+  TEACHER_MENU_GROUP_OF
 } from '@/composables/teacherMenuCore'
+import { reorderKey } from '@/composables/menuReorderCore'
 import {
   emptyTimetableData,
   emptyTiming,
@@ -134,6 +136,20 @@ export const useTeacherStore = defineStore('teacher', () => {
     const res = moveTeacherMenuItem(menu.value.order, key, dir)
     if (!res.ok || !res.order) return
     data.value = { ...data.value, menuOrder: res.order }
+    await saveTeacher()
+  }
+
+  /**
+   * 拖动排序：把 fromKey 移到 toKey 位置。
+   * 左侧导航按 group 分段渲染（教学/班级/成长/系统…），跨 group 重排视觉上不会移动，
+   * 故仅允许同 group 内重排（与 moveTeacherMenuItem 的 boundary 规则一致）。
+   */
+  async function reorderMenuItem(fromKey: string, toKey: string): Promise<void> {
+    if (fromKey === toKey) return
+    if (TEACHER_MENU_GROUP_OF[fromKey] !== TEACHER_MENU_GROUP_OF[toKey]) return
+    const next = reorderKey(menu.value.order, fromKey, toKey)
+    if (!next.some((k, i) => k !== menu.value.order[i])) return
+    data.value = { ...data.value, menuOrder: next }
     await saveTeacher()
   }
 
@@ -1263,6 +1279,7 @@ export const useTeacherStore = defineStore('teacher', () => {
     updateTeacherInfo,
     setActivePage,
     moveMenuItem,
+    reorderMenuItem,
     renameMenuItem,
     resetMenu,
     addStudent,

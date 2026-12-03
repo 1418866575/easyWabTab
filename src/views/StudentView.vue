@@ -37,6 +37,8 @@ import SkeletonBlock from '@/components/SkeletonBlock.vue'
 import { useCloudSync } from '@/composables/useCloudSync'
 import type { SyncStatus } from '@/composables/useCloudSync'
 import { showConfirm } from '@/utils/dialog'
+import SidebarResizeHandle from '@/components/common/SidebarResizeHandle.vue'
+import { useSidebarResize, createMenuDrag } from '@/composables/sidebarDrag'
 
 const studentStore = useStudentSettingsStore()
 const settingsStore = useAppSettingsStore()
@@ -65,6 +67,11 @@ const SECTION_SET: ReadonlySet<StudentSectionKey> = new Set(SECTION_KEYS)
 const activeSection = ref<StudentSectionKey>('home')
 const onboardingVisible = ref(false)
 const sidebarCollapsed = ref(false)
+
+// ===== 侧栏拖拽：宽度可调 + 菜单可拖动排序（就地对调，随 student.json 云同步）=====
+const { width: sidebarWidth, setWidth: setSidebarWidth } = useSidebarResize('student', 180)
+// 学生菜单是扁平列表（home 恒居首、不可拖动），其余项任意互换。
+const menuDrag = createMenuDrag((fromKey, toKey) => studentStore.reorderMenuItem(fromKey, toKey))
 
 // ============ 家长模式：会话态 PIN 守卫 ============
 /** 家长 PIN 弹框可见性（含 setup/verify 两种模式，由 StudentParentPinDialog 内部按 hasParentPin 切换） */
@@ -325,7 +332,7 @@ async function onOnboardingComplete() {
       </div>
     </header>
 
-    <div class="st-body">
+    <div class="st-body" :style="{ '--sidebar-w': sidebarWidth + 'px' }">
       <nav class="st-menu" :class="{ collapsed: sidebarCollapsed }">
         <button
           class="tw-btn tw-btn-sm st-sidebar-toggle"
@@ -334,7 +341,7 @@ async function onOnboardingComplete() {
           :aria-label="sidebarCollapsed ? '展开侧栏' : '收起侧栏'"
         >
           <span class="st-menu-icon">
-            <Icon :name="sidebarCollapsed ? 'chevron-right' : 'chevron-left'" :size="14" />
+            <Icon :name="sidebarCollapsed ? 'panel-left-open' : 'panel-left-close'" :size="14" />
           </span>
           <span class="st-menu-label">{{ sidebarCollapsed ? '展开' : '收起' }}</span>
         </button>
@@ -342,16 +349,33 @@ async function onOnboardingComplete() {
           <button
             v-for="item in menuItems"
             :key="item.key"
-            class="st-menu-item"
-            :class="{ active: activeSection === item.key }"
+            class="st-menu-item sidebar-drag-item"
+            :class="{
+              active: activeSection === item.key,
+              'is-dragging': menuDrag.isDragging(item.key),
+              'is-drop-target': menuDrag.isDropTarget(item.key)
+            }"
             :title="item.label"
             :aria-label="item.label"
+            :draggable="item.key !== 'home'"
+            @dragstart="item.key !== 'home' && menuDrag.onDragStart(item.key, $event)"
+            @dragover="item.key !== 'home' && menuDrag.onDragOver(item.key, $event)"
+            @drop="item.key !== 'home' && menuDrag.onDrop(item.key, $event)"
+            @dragend="menuDrag.onDragEnd"
             @click="navigateTo(item.key as StudentSectionKey)"
           >
             <span class="st-menu-icon"><Icon :name="item.icon" /></span>
             <span class="st-menu-label">{{ item.label }}</span>
           </button>
         </div>
+
+        <!-- 侧栏右缘拖拽手柄：拖动调整宽度（折叠态/移动端隐藏） -->
+        <SidebarResizeHandle
+          v-if="!sidebarCollapsed"
+          :width="sidebarWidth"
+          class="st-resize-handle"
+          @resize="setSidebarWidth"
+        />
       </nav>
 
       <main class="st-content">
@@ -540,14 +564,22 @@ async function onOnboardingComplete() {
 }
 
 .st-menu {
-  width: 180px;
+  /* 宽度可拖拽：--sidebar-w 由 .st-body 内联注入（settingsStore.sidebarWidths），缺省 180px */
+  width: var(--sidebar-w, 180px);
+  position: relative;
   border-right: 1px solid var(--color-border, #e5e7eb);
   background: var(--color-surface, #ffffff);
   display: flex;
   flex-direction: column;
   padding: var(--space-2) 0;
   min-height: 0;
-  transition: width 0.2s;
+  /* 平滑折叠：宽度用统一动效 token */
+  transition: width var(--motion-duration) var(--motion-ease);
+}
+
+/* 拖拽调宽期间关闭宽度过渡，否则跟手有延迟 */
+.st-menu:has(.sidebar-resize-handle.is-dragging) {
+  transition: none;
 }
 .st-menu.collapsed {
   width: 56px;
@@ -717,6 +749,9 @@ async function onOnboardingComplete() {
     min-width: 0;
   }
   .st-btn {height: 36px;}
+
+  /* 移动端菜单变底部 Tab Bar，不允许拖拽调宽 */
+  .st-resize-handle { display: none; }
 
   /* 菜单降级为底部固定 Tab Bar（与「个人工作台」WorkbenchView 移动端一致）：
      脱离文档流常驻拇指区，图标+名称常显，菜单项过多时整条横向滚动 */

@@ -24,6 +24,8 @@ import { useWorkbenchShortcuts } from '@/composables/useWorkbenchShortcuts'
 import { currentYear, ledgerDefaultName } from '@/composables/businessCore'
 import { BIZ_QUICK_ACTIONS, BIZ_SECTIONS } from '@/composables/businessSpotlightCore'
 import type { BizSpotlightAction, BizSpotlightData } from '@/composables/businessSpotlightCore'
+import SidebarResizeHandle from '@/components/common/SidebarResizeHandle.vue'
+import { useSidebarResize, createMenuDrag } from '@/composables/sidebarDrag'
 
 const router = useRouter()
 const store = useWorkbenchBusinessStore()
@@ -41,6 +43,11 @@ const sidebarCollapsed = computed(() => settingsStore.businessSidebarCollapsed ?
 function toggleSidebar(): void {
   settingsStore.setBusinessSidebarCollapsed(!sidebarCollapsed.value)
 }
+
+// ===== 侧栏拖拽：宽度可调 + 菜单可拖动排序（就地调整，随 workbench.json 云同步）=====
+const { width: sidebarWidth, setWidth: setSidebarWidth } = useSidebarResize('business', 200)
+// 销售记账菜单是扁平列表，没有分组，允许任意两项互换位置。
+const menuDrag = createMenuDrag((fromKey, toKey) => settingsStore.reorderBusinessMenu(fromKey, toKey))
 
 /** 移动端左侧抽屉：默认收起，由内容区页头按钮唤出（与个人 / 健康 / 智能工作台同款） */
 const mobileMenuOpen = ref(false)
@@ -109,8 +116,18 @@ watch(activeSection, async () => {
   if (contentRef.value) contentRef.value.scrollTop = 0
 })
 
-/** 侧栏/底栏实际渲染的菜单项：移动端与桌面均为全部 8 项（2026-10-08 去掉「更多」） */
-const visibleMenuItems = computed(() => [...SECTIONS])
+/** 侧栏/底栏实际渲染的菜单项：移动端与桌面均为全部 8 项（2026-10-08 去掉「更多」）
+ *  顺序取 settingsStore.businessMenuOrder（可在侧栏直接拖动调整，随 workbench.json 云同步）；
+ *  顺序里出现未知 key 时忽略，缺失项按 BIZ_SECTIONS 原序补齐。 */
+const visibleMenuItems = computed(() => {
+  const byKey = new Map(SECTIONS.map((s) => [s.key as string, s]))
+  const ordered = settingsStore.businessMenuOrder
+    .map((k) => byKey.get(k))
+    .filter((s): s is (typeof SECTIONS)[number] => !!s)
+  const seen = new Set(ordered.map((s) => s.key as string))
+  const rest = SECTIONS.filter((s) => !seen.has(s.key as string))
+  return [...ordered, ...rest]
+})
 
 /** 当前面板的元数据（label/hint）：面板页头直接用，文案与左树/搜索浮层同源，不另写一份 */
 const activeMeta = computed(() => SECTIONS.find((s) => s.key === activeSection.value))
@@ -265,7 +282,7 @@ onMounted(async () => {
   <div class="bs-shell">
 
     <!-- 主体：左树 + 右内容区 -->
-    <div class="bs-body">
+    <div class="bs-body" :style="{ '--sidebar-w': sidebarWidth + 'px' }">
       <nav
         class="bs-menu"
         :class="{ collapsed: sidebarCollapsed, open: mobileMenuOpen }"
@@ -296,24 +313,41 @@ onMounted(async () => {
             @click="toggleSidebar"
           >
             <span class="bs-menu-icon">
-              <Icon :name="sidebarCollapsed ? 'chevron-right' : 'chevron-left'" :size="14" />
+              <Icon :name="sidebarCollapsed ? 'panel-left-open' : 'panel-left-close'" :size="14" />
             </span>
             <span class="bs-menu-label">{{ sidebarCollapsed ? '展开' : '收起' }}</span>
           </button>
           <button
             v-for="item in visibleMenuItems"
             :key="item.key"
-            class="bs-menu-item"
-            :class="{ active: activeSection === item.key }"
+            class="bs-menu-item sidebar-drag-item"
+            :class="{
+              active: activeSection === item.key,
+              'is-dragging': menuDrag.isDragging(item.key),
+              'is-drop-target': menuDrag.isDropTarget(item.key)
+            }"
             :title="item.label"
             :aria-label="item.label"
             :data-testid="`bs-menu-${item.key}`"
+            draggable="true"
+            @dragstart="menuDrag.onDragStart(item.key, $event)"
+            @dragover="menuDrag.onDragOver(item.key, $event)"
+            @drop="menuDrag.onDrop(item.key, $event)"
+            @dragend="menuDrag.onDragEnd"
             @click="selectSection(item.key)"
           >
             <span class="bs-menu-icon"><Icon :name="item.icon" /></span>
             <span class="bs-menu-label">{{ item.label }}</span>
           </button>
         </div>
+
+        <!-- 侧栏右缘拖拽手柄：拖动调整宽度（折叠态/移动端隐藏） -->
+        <SidebarResizeHandle
+          v-if="!sidebarCollapsed"
+          :width="sidebarWidth"
+          class="bs-resize-handle"
+          @resize="setSidebarWidth"
+        />
 
         <!-- 侧栏底部恒定两枚按钮：与个人 / 健康工作台同规格 -->
         <div class="bs-side-foot" data-testid="bs-side-foot">
@@ -528,15 +562,23 @@ onMounted(async () => {
 }
 
 .bs-menu {
-  width: 200px;
+  /* 宽度可拖拽：--sidebar-w 由 .bs-body 内联注入（settingsStore.sidebarWidths），缺省 200px */
+  width: var(--sidebar-w, 200px);
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
   min-height: 0;
+  position: relative;
   padding: 0;
   background-color: var(--color-bg-card, #ffffff);
   border-right: 1px solid var(--color-border, #e2e8f0);
-  transition: width 0.2s ease;
+  /* 平滑折叠：宽度用统一动效 token */
+  transition: width var(--motion-duration) var(--motion-ease);
+}
+
+/* 拖拽调宽期间关闭宽度过渡，否则跟手有延迟；松手后恢复 */
+.bs-menu:has(.sidebar-resize-handle.is-dragging) {
+  transition: none;
 }
 
 /* 中部：菜单可滚动，底部两枚按钮不随菜单滚走 */
@@ -799,6 +841,8 @@ html.dark .bs-side-foot { border-top-color: var(--color-border, #374151); }
     overflow: hidden;
   }
   .bs-body { flex: 1; min-height: 0; flex-direction: column; }
+  /* 移动端抽屉宽度固定，不允许拖拽调宽 */
+  .bs-resize-handle { display: none; }
   .bs-content {
     min-height: 0;
     overflow-y: auto;

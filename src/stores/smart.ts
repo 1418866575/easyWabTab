@@ -399,6 +399,20 @@ export const useSmartStore = defineStore('smart', () => {
     persistMenu()
   }
 
+  /**
+   * 侧栏就地拖拽：按 key 换位（供 SmartView 使用）。
+   * 侧栏只渲染可见项，但顺序数组里还夹着隐藏项，所以这里先把 key 映射回完整顺序的下标，
+   * 再复用 onReorderMenu —— 保证隐藏项不会因为可视下标错位而被甩到别处。
+   */
+  function onReorderMenuByKey(fromKey: string, toKey: string): void {
+    if (fromKey === toKey) return
+    const order = menu.value.order
+    const fromIndex = order.indexOf(fromKey)
+    const toIndex = order.indexOf(toKey)
+    if (fromIndex < 0 || toIndex < 0) return
+    onReorderMenu(fromIndex, toIndex)
+  }
+
   function onRenameMenu(key: string, label: string): void {
     menu.value = setMenuLabel(menu.value, key, label)
     persistMenu()
@@ -1121,6 +1135,7 @@ export const useSmartStore = defineStore('smart', () => {
     reloadMenu,
     onMoveMenu,
     onReorderMenu,
+    onReorderMenuByKey,
     onRenameMenu,
     onToggleMenuHidden,
     resetMenu,

@@ -35,6 +35,7 @@ import {
   type StudentStage
 } from '@/types'
 import { markDirty } from '@/composables/useCloudSync'
+import { reorderKeyLockFirst } from '@/composables/menuReorderCore'
 
 const STORE_KEY = 'student_settings'
 
@@ -271,6 +272,16 @@ export const useStudentSettingsStore = defineStore('studentSettings', () => {
     return result
   }
 
+  /** 拖动排序：把 fromKey 移到 toKey 位置（home 恒锁定 index 0）。 */
+  function reorderMenuItem(fromKey: string, toKey: string) {
+    if (fromKey === 'home' || toKey === 'home') return
+    const next = reorderKeyLockFirst(menuOrder.value, fromKey, toKey, 'home')
+    if (next.some((k, i) => k !== menuOrder.value[i])) {
+      settings.value = { ...settings.value, menuOrder: next }
+      persist()
+    }
+  }
+
   function renameMenuItem(key: string, name: string) {
     const result = renameStudentMenuLabel(menuLabels.value, key, name)
     if (result.ok && result.labels) {
@@ -462,6 +473,7 @@ export const useStudentSettingsStore = defineStore('studentSettings', () => {
     setBirthday,
     // 菜单
     moveMenuItem,
+    reorderMenuItem,
     renameMenuItem,
     setMenuVisibility,
     isMenuEnabled,

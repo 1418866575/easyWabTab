@@ -407,6 +407,12 @@ export interface AppSettingsData {
   viewMode?: 'classic' | 'sidebar' // 导航站视图模式（经典网格 / 侧边栏导航；默认 'classic'，随 workbench 信封云同步）
   scrollbarMode?: 'auto' | 'ghost' | 'hidden' // 滚动条显示模式（auto = 浏览器默认；ghost = 隐形但保留槽位与拖动、悬停/聚焦显形；hidden = 常隐；默认 'auto'）
   navSortMode?: 'clicks' | 'custom' // 导航站排序方式：clicks = 点击频率自动置顶（默认）；custom = 以拖拽/新增顺序为准，点击只计数不改顺序
+
+  // ===== 侧栏拖拽：宽度 + 菜单顺序（就地调整，不经设置弹窗；随 workbench.json 云同步）=====
+  // 键取各工作台 slug：workbench/business/student/health/smart/blog/teacher；值 px，缺省回退各页默认宽。
+  sidebarWidths?: Record<string, number>
+  businessMenuOrder?: string[]  // 销售记账左侧菜单顺序（BIZ_SECTIONS 的 id）
+  blogAdminMenuOrder?: string[] // 博客后台左侧菜单顺序（posts/gallery/trash）
 }
 
 export function emptyAppSettingsData(): AppSettingsData {

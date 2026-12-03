@@ -30,10 +30,18 @@ import TeacherGroups from '@/components/teacher/TeacherGroups.vue'
 import TeacherHelp from '@/components/teacher/TeacherHelp.vue'
 import SubjectSelect from '@/components/teacher/SubjectSelect.vue'
 import { STAGE_OPTIONS, TERM_OPTIONS, type TeacherPageKey, type TeacherRole, type TeacherStage } from '@/types/teacher'
+import SidebarResizeHandle from '@/components/common/SidebarResizeHandle.vue'
+import { useSidebarResize, createMenuDrag } from '@/composables/sidebarDrag'
 
 const store = useTeacherStore()
 
 const sidebarCollapsed = ref(false)
+
+// ===== 侧栏拖拽：宽度可调 + 菜单可拖动排序（就地调整，随 teacher.json 云同步）=====
+const { width: sidebarWidth, setWidth: setSidebarWidth } = useSidebarResize('teacher', 200)
+// 教师左侧导航按 group 分段渲染，跨组拖动视觉不会移动 —— store 里已做同组校验，跨组直接忽略。
+const menuDrag = createMenuDrag((fromKey, toKey) => { void store.reorderMenuItem(fromKey, toKey) })
+
 // 右上角「设置」入口：数据管理 / 使用说明 / 菜单设置 均收进设置弹窗（左侧菜单已移除「工作台」分组）
 const showSettings = ref(false)
 
@@ -310,7 +318,7 @@ onMounted(() => {
     </section>
 
     <!-- 正常主体 -->
-    <div v-else class="tv-body">
+    <div v-else class="tv-body" :style="{ '--sidebar-w': sidebarWidth + 'px' }">
       <aside class="tv-sidebar" aria-label="教师工作台功能导航">
         <nav class="tv-nav">
           <!-- 收起 / 展开：位于左侧菜单顶部（课程表菜单项上方） -->
@@ -322,7 +330,7 @@ onMounted(() => {
             data-testid="teacher-collapse-sidebar"
             @click="sidebarCollapsed = !sidebarCollapsed"
           >
-            <Icon :name="sidebarCollapsed ? 'chevron-right' : 'chevron-left'" :size="14" />
+            <Icon :name="sidebarCollapsed ? 'panel-left-open' : 'panel-left-close'" :size="14" />
             <span class="tv-collapse-text">{{ sidebarCollapsed ? '展开' : '收起' }}</span>
           </button>
           <!-- 菜单项扁平展示：分组标题「基础功能」「特色功能」已移除，顺序/名称仍走设置里的自定义 -->
@@ -330,9 +338,18 @@ onMounted(() => {
             v-for="p in store.menuItems"
             :key="p.key"
             type="button"
-            class="tv-nav-item"
-            :class="{ active: store.activePage === p.key }"
+            class="tv-nav-item sidebar-drag-item"
+            :class="{
+              active: store.activePage === p.key,
+              'is-dragging': menuDrag.isDragging(p.key),
+              'is-drop-target': menuDrag.isDropTarget(p.key)
+            }"
             :title="p.label"
+            draggable="true"
+            @dragstart="menuDrag.onDragStart(p.key, $event)"
+            @dragover="menuDrag.onDragOver(p.key, $event)"
+            @drop="menuDrag.onDrop(p.key, $event)"
+            @dragend="menuDrag.onDragEnd"
             @click="selectPage(p.key)"
           >
             <span class="tv-nav-icon"><Icon :name="p.icon" :size="16" /></span>
@@ -340,6 +357,16 @@ onMounted(() => {
           </button>
         </nav>
       </aside>
+
+      <!-- 侧栏右缘拖拽手柄：拖动调整宽度（折叠态/移动端隐藏）。
+           放在 .tv-body 下而不是侧栏内 —— 教师侧栏是 position:sticky + overflow-y:auto，
+           绝对定位子元素会随菜单内容一起滚走，且会被 overflow 裁掉。 -->
+      <SidebarResizeHandle
+        v-if="!sidebarCollapsed"
+        :width="sidebarWidth"
+        class="tv-resize-handle"
+        @resize="setSidebarWidth"
+      />
 
       <main class="tv-content">
         <!-- 仅科任身份时补一条提示；标题不在这里输出，避免与页面组件内的标题重复 -->
@@ -452,11 +479,22 @@ onMounted(() => {
   flex: 1 1 auto;
   min-height: 0;
   overflow: hidden;
+  position: relative;
+}
+
+/* 教师侧栏是 position:sticky + overflow-y:auto，手柄不能放进去（会随菜单滚动、被 overflow 裁掉），
+   改挂在 .tv-body 上，用左侧偏移贴住侧栏右缘。
+   选择器多带一层 .tv-body：组件自身的 .sidebar-resize-handle[data-v-xxx] 会写 right:0，
+   同级特异性下谁后注入谁赢，这里提高一级确保 right:auto 生效。 */
+.tv-body .tv-resize-handle {
+  right: auto;
+  left: calc(var(--sidebar-w, 200px) - 6px);
 }
 
 .tv-sidebar {
-  flex: 0 0 200px;
-  width: 200px;
+  /* 宽度可拖拽：--sidebar-w 由 .tv-body 内联注入（settingsStore.sidebarWidths），缺省 200px */
+  flex: 0 0 var(--sidebar-w, 200px);
+  width: var(--sidebar-w, 200px);
   padding: 12px 10px;
   background-color: var(--color-bg-card, #ffffff);
   border-right: 1px solid var(--color-border, #e2e8f0);
@@ -464,6 +502,9 @@ onMounted(() => {
   top: 0;
   max-height: calc(100vh - 64px);
   overflow-y: auto;
+  /* 平滑折叠：flex-basis 与 width 同步过渡（收起态还需改 flex-basis） */
+  transition: flex-basis var(--motion-duration) var(--motion-ease),
+    width var(--motion-duration) var(--motion-ease);
 }
 
 .tv-nav {
@@ -579,6 +620,9 @@ onMounted(() => {
 
 /* ---------- 移动端：侧栏变底部横向滚动菜单 ---------- */
 @media (max-width: 768px) {
+  /* 移动端侧栏变底部横排，不允许拖拽调宽 */
+  .tv-resize-handle { display: none; }
+
   .tv-body {
     flex-direction: column;
   }
